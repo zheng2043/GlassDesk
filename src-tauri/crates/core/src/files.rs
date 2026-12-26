@@ -66,12 +66,17 @@ pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
 
 /// 名字被占用时依次试「名字 (2).扩展名」「名字 (3).扩展名」。
 pub fn free_name(dir: &Path, name: &Path) -> PathBuf {
+    free(dir, name, false)
+}
+
+/// `whole`：文件夹没有扩展名，`v1.2` 里的 2 不能拆开。
+fn free(dir: &Path, name: &Path, whole: bool) -> PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;
     }
     let part = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, ext) = (part(name.file_stem()), part(name.extension()));
+    let (stem, ext) = if whole { (part(name.file_name()), String::new()) } else { (part(name.file_stem()), part(name.extension())) };
     let dot = if ext.is_empty() { "" } else { "." };
     (2..).map(|n| dir.join(format!("{stem} ({n}){dot}{ext}"))).find(|p| !p.exists()).unwrap()
 }
@@ -96,22 +101,25 @@ fn same_content(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// 复制到一个还不存在的位置，并逐个核对内容。
-fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
+/// 复制到一个还不存在的位置。原来的要收走时（`check`），逐个写到盘上并核对内容。
+fn copy_new(from: &Path, to: &Path, check: bool) -> io::Result<()> {
     let kind = fs::symlink_metadata(from)?.file_type();
     if kind.is_symlink() {
-        return Err(io::Error::other("里面有链接，请用资源管理器移动"));
+        return Err(io::Error::other("里面有指向别处的链接，请用资源管理器放进去"));
     }
     if kind.is_dir() {
         fs::create_dir(to)?;
         for e in fs::read_dir(from)? {
             let e = e?;
-            copy_new(&e.path(), &to.join(e.file_name()))?;
+            copy_new(&e.path(), &to.join(e.file_name()), check)?;
         }
         return Ok(());
     }
     let mut out = fs::OpenOptions::new().write(true).create_new(true).open(to)?;
     io::copy(&mut fs::File::open(from)?, &mut out)?;
+    if !check {
+        return Ok(());
+    }
     out.sync_all()?;
     drop(out);
     if !same_content(from, to)? {
@@ -121,8 +129,8 @@ fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// 中途失败时，把写到一半的副本收进回收站，原文件不动。
-fn copy_or_clean(from: &Path, to: &Path) -> io::Result<()> {
-    copy_new(from, to).inspect_err(|e| {
+fn copy_or_clean(from: &Path, to: &Path, check: bool) -> io::Result<()> {
+    copy_new(from, to, check).inspect_err(|e| {
         if to.exists() && e.kind() != io::ErrorKind::AlreadyExists {
             let _ = recycle(to);
         }
@@ -133,7 +141,7 @@ fn copy_or_clean(from: &Path, to: &Path) -> io::Result<()> {
 fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     match rename_new(from, to) {
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
-            copy_or_clean(from, to)?;
+            copy_or_clean(from, to, true)?;
             recycle(from)
         }
         other => other,
@@ -171,15 +179,15 @@ pub fn put(src: &Path, dir: &Path, copy: bool) -> io::Result<Dropped> {
     if same_content(src, &dir.join(name)).unwrap_or(false) {
         return Ok(Dropped::Same);
     }
-    let dst = free_name(dir, name.as_ref());
+    let dst = free(dir, name.as_ref(), src.is_dir());
     if copy {
-        copy_or_clean(src, &dst)?;
+        copy_or_clean(src, &dst, false)?;
     } else {
         move_new(src, &dst)?;
     }
     let (dst_size, dst_mtime) = stamp(&dst)?;
     let text = |p: &Path| p.to_string_lossy().into_owned();
-    Ok(Dropped::Done(FileOp { id: 0, moved: !copy, src: text(src), dst: text(&dst), dst_size, dst_mtime }))
+    Ok(Dropped::Done(FileOp { id: 0, moved: !copy, src: text(src), dst: text(&dst), dst_size, dst_mtime, ticked: None }))
 }
 
 /// 移动的放回原处；复制的放进回收站，但之后改过的副本不动。
@@ -198,7 +206,7 @@ pub fn undo(op: &FileOp) -> io::Result<()> {
     if !home.is_dir() {
         return Err(io::Error::other("原来的文件夹已经不在了"));
     }
-    move_new(dst, &free_name(home, src.file_name().unwrap_or_default().as_ref()))
+    move_new(dst, &free(home, src.file_name().unwrap_or_default().as_ref(), dst.is_dir()))
 }
 
 #[cfg(test)]
@@ -236,6 +244,31 @@ mod tests {
         match d {
             Dropped::Done(op) => op,
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_whole_project_is_copied_as_it_is() {
+        let d = Dirs::new("project");
+        d.file("in/calc v1.2/main.py", "import utils");
+        d.file("in/calc v1.2/data/a.csv", "1,2");
+        fs::create_dir_all(d.0.join("in/calc v1.2/empty")).unwrap();
+        let src = d.0.join("in/calc v1.2");
+        let op = done(put(&src, &d.ws(), true).unwrap());
+        assert_eq!(d.read("ws/calc v1.2/data/a.csv").as_deref(), Some("1,2"));
+        assert!(d.0.join("ws/calc v1.2/empty").is_dir() && src.join("main.py").exists());
+        // 再交一次，名字里的 .2 不当作扩展名
+        done(put(&src, &d.ws(), true).unwrap());
+        assert_eq!(d.read("ws/calc v1.2 (2)/main.py").as_deref(), Some("import utils"));
+        undo(&op).unwrap();
+        assert!(!d.0.join("ws/calc v1.2").exists() && d.0.join("ws/calc v1.2 (2)").exists());
+        // 复制到一半失败，不留半份
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/tmp", src.join("link")).unwrap();
+            assert!(put(&src, &d.ws(), true).is_err());
+            assert_eq!(fs::read_dir(d.ws()).unwrap().count(), 1);
+            assert!(src.join("main.py").exists());
         }
     }
 

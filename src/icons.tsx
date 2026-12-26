@@ -32,4 +32,5 @@ export const Undo = icon('M8.5 4.5 4.5 8.5l4 4M4.5 8.5h9.5a5.5 5.5 0 0 1 0 11H9'
 export const Bell = icon('M6.5 16.5h11c-1-1.2-1.5-2.7-1.5-4.5v-1.5a4 4 0 0 0-8 0V12c0 1.8-.5 3.3-1.5 4.5ZM10 19.5h4M12 6.5V4.5')
 export const Calendar = icon('M5 6.5h14v13H5v-13ZM5 10.5h14M8.5 4v4M15.5 4v4')
 export const Minus = icon('M5 12h14')
+export const Upload = icon('M12 15.5V4.5M7.5 9 12 4.5 16.5 9M5 15v2.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V15')
 export const Cup = icon('M4.5 8.5h12v5.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5V8.5ZM16.5 10h1.2a2.4 2.4 0 0 1 0 4.8h-1.3M8.3 3.5v2M12.7 3.5v2')

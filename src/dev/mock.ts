@@ -65,7 +65,7 @@ export function mock(): Backend {
   const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
   let nextId = 1
   const item = (course: string, folder: string, name: string, role: Role, read = false, dir = false): Item => ({
-    id: ['chapter', 'tutorial', 'lab', 'note'].includes(role) ? nextId++ : null, name, path: ['D:', course, folder, name].filter(Boolean).join('\\'), role, folder, dir, read, link: null, note_of: [], typed: false, preview: null,
+    id: ['chapter', 'tutorial', 'lab', 'note'].includes(role) ? nextId++ : null, name, path: ['D:', course, folder, name].filter(Boolean).join('\\'), role, folder, dir, read, link: null, note_of: [], typed: false, preview: null, work: [],
   })
   const practice = (course: string, folder: string, name: string, role: Role, how: Link['how'], chapters: number[], read = false): Item => ({ ...item(course, folder, name, role, read), link: { how, chapters } })
   const none = { offsets: { tutorial: 0, lab: 0 }, offer: null }
@@ -94,6 +94,7 @@ export function mock(): Backend {
     addNote(2, '链表总结.docx', false)
     addNote(0, '公式表.pdf', false)
   }
+  if (!q.has('nowork')) study.courses[0].items.find((i) => i.name === 'Tut1.pdf')!.work = [doc('answer.docx'), doc('linked-list', true)]
   const some = (...names: string[]) => (q.has('empty') ? [] : names.map((name) => ({ id: nextId++, name })))
   const apps = {
     work: some('VS Code', 'Figma', 'Word', '终端', '老工具'),
@@ -372,6 +373,16 @@ export function mock(): Backend {
       log('noteDrop', paths, id, copy)
       for (const p of paths) addNote(id, p.split('\\').pop()!, false)
       return put(`已移入 笔记 ${paths.length} 项`)
+    },
+    workDrop: async (paths, id, copy) => {
+      log('workDrop', paths, id, copy)
+      for (const i of study.courses.flatMap((c) => c.items)) if (i.id === id) (i.work.push(...paths.map((p) => doc(p.split('\\').pop()!))), (i.read = true))
+      return put(`已提交 ${paths.length === 1 ? paths[0].split('\\').pop() : `${paths.length} 个文件`}`)
+    },
+    pickWork: async () => ['C:\\dl\\tut2 answer.docx'],
+    workRemove: async (id, path) => {
+      log('workRemove', id, path)
+      for (const i of study.courses.flatMap((c) => c.items)) if (i.id === id) i.work = i.work.filter((w) => w.path !== path)
     },
     studyFolder: async (path) => (log('studyFolder', path), path.endsWith('src') ? [doc('list.h')] : [doc('linked-list\\src', true), doc('main.py'), doc('README.md')].map((e) => ({ ...e, name: e.name.split('\\').pop()! }))),
     homework: async (id) => structuredClone(homework[id] ?? { questions: [], work: [] }),

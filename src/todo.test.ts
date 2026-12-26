@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { Course, Item, Link, Role } from './backend'
 import { bare, offsetLabel, readyAfter, todo } from './todo'
 
-const item = (id: number, role: Role, read = false, link: Link | null = null): Item => ({ id, name: `${role}${id}`, path: '', role, folder: '', dir: false, read, link, note_of: [], typed: false, preview: null })
+const item = (id: number, role: Role, read = false, link: Link | null = null): Item => ({ id, name: `${role}${id}`, path: '', role, folder: '', dir: false, read, link, note_of: [], typed: false, preview: null, work: [] })
 const course = (...items: Item[]): Course => ({ id: 1, name: 'A', path: '', folders: [], items, offsets: { tutorial: 0, lab: 0 }, offer: null })
 const names = (t: ReturnType<typeof todo>) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v.map((x: { item: Item }) => x.item.id)]))
 

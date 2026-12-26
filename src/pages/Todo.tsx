@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { backend, type AppState } from '../backend'
-import { dragSource } from '../drop'
+import { DropBar, dragSource, useFileDrop, type FileDrop } from '../drop'
+import { Upload } from '../icons'
 import { activeSem } from '../school'
+import { Submit } from '../Submit'
 import { bare, offsetLabel, taskName, todo, type Task } from '../todo'
 import { fail, refresh, useStudy } from '../useStudy'
 import { FolderButton } from './FolderButton'
@@ -10,9 +12,24 @@ type Attempt = (work: Promise<void>) => void
 
 export function Todo({ state, open }: { state: AppState; open: boolean }) {
   const root = activeSem(state)?.folder
-  const { data, error, attempt } = useStudy(root, open)
+  const { data, error, load, attempt } = useStudy(root, open)
   const [done, setDone] = useState<ReadonlySet<number>>(new Set())
   const [picking, setPicking] = useState<number | null>(null)
+  const keep = (id: number) => setDone((d) => new Set([...d, id]))
+  // 把文件拖到一行上，就是提交这一份
+  const drop = useFileDrop<number>({
+    target: (el) => {
+      const id = el?.closest<HTMLElement>('[data-id]')?.dataset.id
+      return id ? Number(id) : null
+    },
+    drop: (paths, id, copy) => {
+      keep(id)
+      return backend.workDrop(paths, id, copy)
+    },
+    reload: load,
+  })
+  /** 点开了「提交」的那一份 */
+  const [submitting, setSubmitting] = useState<number | null>(null)
 
   if (state.active === null) return <p className="empty">假期里没有待办，新学期开始后再来</p>
   if (!root) {
@@ -29,15 +46,15 @@ export function Todo({ state, open }: { state: AppState; open: boolean }) {
   const { ready, confirm, loose, later } = todo(data.courses, done)
   const total = ready.length + confirm.length + loose.length + later.length
   const tick = (id: number, on: boolean) => {
-    setDone(new Set([...done, id]))
+    keep(id)
     attempt(backend.studyRead(id, on))
   }
   const row = (t: Task, note: string, tail?: ReactNode) => (
-    <Row key={t.item.id} task={t} note={note} attempt={attempt} tick={tick} picking={picking === t.item.id} pick={(on) => setPicking(on ? t.item.id : null)} tail={tail} />
+    <Row key={t.item.id} task={t} note={note} attempt={attempt} tick={tick} hover={drop.hover?.target === t.item.id} submitting={submitting === t.item.id} submit={(on) => setSubmitting(on ? t.item.id : null)} drop={drop} keep={keep} picking={picking === t.item.id} pick={(on) => setPicking(on ? t.item.id : null)} tail={tail} />
   )
   const names = (list: Task['chapters']) => list.map((c) => bare(c.name)).join('、')
   return (
-    <div className="grid content-start gap-4">
+    <div className="drop !gap-4">
       {error && <p className="warn px-1" role="alert">{error}</p>}
       {data.courses.map((c) => c.offer && (
         <div key={c.id} className="group ask">
@@ -87,6 +104,7 @@ export function Todo({ state, open }: { state: AppState; open: boolean }) {
           </div>
         </details>
       )}
+      <DropBar drop={drop} verb={drop.hover?.copy ? '提交一份副本' : '提交，按住 Ctrl 为复制'} />
     </div>
   )
 }
@@ -96,17 +114,22 @@ interface RowProps {
   note: string
   tail?: ReactNode
   picking: boolean
+  hover: boolean
+  submitting: boolean
+  submit: (on: boolean) => void
+  drop: FileDrop<number>
+  keep: (id: number) => void
   pick: (on: boolean) => void
   tick: (id: number, on: boolean) => void
   attempt: Attempt
 }
 
-function Row({ task, note, tail, picking, pick, tick, attempt }: RowProps) {
+function Row({ task, note, tail, hover, submitting, submit, drop, keep, picking, pick, tick, attempt }: RowProps) {
   const { item, course } = task
   const open = () => attempt(item.dir ? backend.studyReveal(item.path) : backend.studyOpen(item.path))
   return (
     <>
-      <div className="row read-row" data-read={item.read || undefined} data-id={item.id} {...dragSource(() => backend.dragOut(item.path), fail(attempt), refresh(attempt))}>
+      <div className="row read-row" data-read={item.read || undefined} data-id={item.id} data-hover={hover || undefined} {...dragSource(() => backend.dragOut(item.path), fail(attempt), refresh(attempt))}>
         <input type="checkbox" className="tick" checked={item.read} title={item.read ? '改回未完成' : '标为已完成'} aria-label={`${item.name} 已完成`} onChange={(e) => tick(item.id!, e.target.checked)} />
         <div className="min-w-0 flex-1">
           <button className="!block w-full" title={`${item.name}\n双击打开，按住可以拖出去`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
@@ -122,7 +145,16 @@ function Row({ task, note, tail, picking, pick, tick, attempt }: RowProps) {
           </span>
         </div>
         {tail}
+        {/* 右边已经有别的按钮时只放图标 */}
+        <button className={tail ? 'round small' : 'chip !px-3'} title="选自己做好的文件交上来，留在这门课里" aria-label={`提交 ${taskName(item)}`} aria-expanded={submitting} onClick={() => submit(!submitting)}>
+          {tail ? <Upload /> : item.work.length ? `已交 ${item.work.length}` : '提交'}
+        </button>
       </div>
+      {submitting && (
+        <div className="work" data-id={item.id}>
+          <Submit id={item.id!} drop={drop} before={() => (keep(item.id!), submit(false))} />
+        </div>
+      )}
       {picking && <Picker task={task} attempt={attempt} close={() => pick(false)} />}
     </>
   )

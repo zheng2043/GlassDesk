@@ -17,6 +17,7 @@ pub mod sem;
 pub mod study;
 pub mod term;
 pub mod web;
+pub mod work;
 #[cfg(windows)]
 pub mod drag_out;
 #[cfg(windows)]

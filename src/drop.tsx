@@ -24,6 +24,8 @@ export interface FileDrop<T> {
   message: Message | null
   /** 正在撤销，箭头转着 */
   turning: boolean
+  /** 放进去要一会儿，例如很大的文件夹 */
+  busy: boolean
   run: (work: Promise<Put | string>) => Promise<void>
   undo: () => Promise<void>
 }
@@ -72,10 +74,15 @@ export function useFileDrop<T>(options: Options<T>): FileDrop<T> {
   const [hover, setHover] = useState<{ target: T; copy: boolean } | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
   const [turning, setTurning] = useState(false)
+  const [busy, setBusy] = useState(false)
   const copy = useRef(false)
 
   const run = useCallback(async (work: Promise<Put | string>) => {
+    // 很快就好的不闪这一下
+    const slow = setTimeout(() => (setMessage(null), setBusy(true)), 350)
     const put = await work.catch(String)
+    clearTimeout(slow)
+    setBusy(false)
     const { said, undo } = typeof put === 'string' ? { said: put, undo: false } : put
     // 又放了一次就重新计时，撤销的是最后放的这次
     setMessage(said ? { text: said, tone: 'plain', undo, at: Date.now() } : null)
@@ -118,12 +125,12 @@ export function useFileDrop<T>(options: Options<T>): FileDrop<T> {
     return () => clearTimeout(t)
   }, [message, turning])
 
-  return { hover, message, turning, run, undo }
+  return { hover, message, turning, busy, run, undo }
 }
 
 /** 面板底部的一条：拖着时说会放到哪里，放完说放了什么，旁边是撤销。 */
 export function DropBar({ drop, to, verb }: { drop: FileDrop<unknown>; to?: ReactNode; verb?: string }) {
-  const { hover, message, turning, undo } = drop
+  const { hover, message, turning, busy, undo } = drop
   if (hover) {
     return (
       <p className="bar">
@@ -138,6 +145,7 @@ export function DropBar({ drop, to, verb }: { drop: FileDrop<unknown>; to?: Reac
       </p>
     )
   }
+  if (busy) return <p className="bar" role="status"><span><i className="spin" aria-hidden />正在放进去，文件多时要等一下</span></p>
   if (!message) return null
   return (
     <div className="bar" data-tone={message.tone} role="status">

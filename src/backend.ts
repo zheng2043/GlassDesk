@@ -131,6 +131,8 @@ export interface Item {
   /** 在 App 里写的那份，preview 是它的开头 */
   typed: boolean
   preview: string | null
+  /** 只有 Tutorial 和 Lab 有：自己提交过的文件 */
+  work: Entry[]
 }
 export interface Link {
   /** guess 是没把握，要用户确认；manual 且 chapters 为空是「不用等课件」 */
@@ -330,8 +332,14 @@ export interface Backend {
   /** file 是笔记文件的编号，放进回收站 */
   noteDelete(file: number): Promise<void>
   noteDrop(paths: string[], id: number, copy: boolean): Promise<Put>
+  /** 提交自己做好的 Tutorial 或 Lab，顺便勾成已完成 */
+  workDrop(paths: string[], id: number, copy: boolean): Promise<Put>
+  /** 可以一次选几个 */
+  pickWork(): Promise<string[]>
   /** 学习文件夹里的一个子文件夹 */
   studyFolder(path: string): Promise<Entry[]>
+  /** 把提交过的一个文件或文件夹放进回收站 */
+  workRemove(id: number, path: string): Promise<void>
   homework(id: number): Promise<Homework>
   homeworkReveal(id: number): Promise<void>
   homeworkDrop(paths: string[], id: number, area: Area, copy: boolean): Promise<Put>
@@ -473,6 +481,9 @@ const tauri = (): Backend => ({
   noteClear: (id) => invoke('note_clear', { id }),
   noteDelete: (file) => invoke('note_delete', { file }),
   noteDrop: (paths, id, copy) => invoke('note_drop', { paths, id, copy }),
+  workDrop: (paths, id, copy) => invoke('work_drop', { paths, id, copy }),
+  pickWork: async () => ((await pick({ title: '选择要提交的文件', multiple: true })) as unknown as string[] | null) ?? [],
+  workRemove: (id, path) => invoke('work_remove', { id, path }),
   studyFolder: (path) => invoke('study_folder', { path }),
   homework: (id) => invoke('homework_list', { id }),
   homeworkReveal: (id) => invoke('homework_reveal', { id }),

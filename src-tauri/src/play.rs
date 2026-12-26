@@ -396,7 +396,7 @@ fn link_to(exe: &Path, root: &Path) -> std::io::Result<Dropped> {
     shell::make_link(exe, &link)?;
     let (dst_size, dst_mtime) = files::stamp(&link)?;
     let text = |p: &Path| p.to_string_lossy().into_owned();
-    Ok(Dropped::Done(FileOp { id: 0, moved: false, src: text(exe), dst: text(&link), dst_size, dst_mtime }))
+    Ok(Dropped::Done(FileOp { id: 0, moved: false, src: text(exe), dst: text(&link), dst_size, dst_mtime, ticked: None }))
 }
 
 /// 哪些游戏不在了，和有没有还没等到结果的。慢的硬盘最多等 3 秒，这期间图标照常显示。

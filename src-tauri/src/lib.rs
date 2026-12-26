@@ -173,6 +173,8 @@ pub fn run() {
             commands::note_delete,
             commands::note_drop,
             commands::study_folder,
+            commands::work_drop,
+            commands::work_remove,
             commands::homework_list,
             commands::homework_reveal,
             commands::homework_drop,

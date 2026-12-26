@@ -148,6 +148,13 @@ ALTER TABLE assignment ADD COLUMN sem INTEGER REFERENCES sem(id);
 UPDATE assignment SET sem = 1;
 ", "
 CREATE TABLE memo (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, date TEXT NOT NULL, time TEXT);
+", "
+CREATE TABLE work (
+  file INTEGER PRIMARY KEY REFERENCES file(id),
+  course INTEGER NOT NULL REFERENCES course(id),
+  folder TEXT NOT NULL, disk_id TEXT
+);
+ALTER TABLE file_op ADD COLUMN ticked INTEGER REFERENCES file(id);
 "];
 
 /// 有这么多段的数据库都是以前的版本，升级前先留一份
@@ -245,6 +252,8 @@ pub struct FileOp {
     pub dst: String,
     pub dst_size: i64,
     pub dst_mtime: i64,
+    /// 这次提交顺便勾上的 Tutorial 或 Lab，撤销时要取消
+    pub ticked: Option<i64>,
 }
 
 pub struct Db(pub(crate) Connection);
@@ -485,8 +494,8 @@ impl Db {
             tx.query_row("SELECT coalesce(max(batch), 0) + 1 FROM file_op", [], |r| r.get(0)).map_err(err)?;
         for o in ops {
             tx.execute(
-                "INSERT INTO file_op (batch, op, src, dst, dst_size, dst_mtime) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![batch, if o.moved { "move" } else { "copy" }, o.src, o.dst, o.dst_size, o.dst_mtime],
+                "INSERT INTO file_op (batch, op, src, dst, dst_size, dst_mtime, ticked) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![batch, if o.moved { "move" } else { "copy" }, o.src, o.dst, o.dst_size, o.dst_mtime, o.ticked],
             )
             .map_err(err)?;
         }
@@ -499,13 +508,13 @@ impl Db {
         let mut st = self
             .0
             .prepare(
-                "SELECT id, op = 'move', src, dst, dst_size, dst_mtime FROM file_op WHERE undone = 0
+                "SELECT id, op = 'move', src, dst, dst_size, dst_mtime, ticked FROM file_op WHERE undone = 0
                  AND batch = (SELECT max(batch) FROM file_op WHERE undone = 0) ORDER BY id DESC",
             )
             .map_err(err)?;
         let rows = st
             .query_map([], |r| {
-                Ok(FileOp { id: r.get(0)?, moved: r.get(1)?, src: r.get(2)?, dst: r.get(3)?, dst_size: r.get(4)?, dst_mtime: r.get(5)? })
+                Ok(FileOp { id: r.get(0)?, moved: r.get(1)?, src: r.get(2)?, dst: r.get(3)?, dst_size: r.get(4)?, dst_mtime: r.get(5)?, ticked: r.get(6)? })
             })
             .map_err(err)?;
         rows.collect::<rusqlite::Result<_>>().map_err(err)

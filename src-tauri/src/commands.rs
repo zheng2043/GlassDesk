@@ -417,12 +417,25 @@ fn put_all(store: &Store, items: Vec<(PathBuf, PathBuf)>, copy: bool, label: imp
     put_each(store, items, copy, label).map(|(said, _)| said)
 }
 
+/// 放完以后、记下来之前，还能补上顺便做了什么。
+type Tick<'a> = &'a dyn Fn() -> Result<Option<i64>, String>;
+
 /// 另外返回每个文件最后在哪里，包括本来就在那里、没有动的。
 fn put_each(
     store: &Store,
     items: Vec<(PathBuf, PathBuf)>,
     copy: bool,
     label: impl Fn(&Path) -> String,
+) -> Result<(Put, Vec<PathBuf>), String> {
+    put_and(store, items, copy, label, &|| Ok(None))
+}
+
+fn put_and(
+    store: &Store,
+    items: Vec<(PathBuf, PathBuf)>,
+    copy: bool,
+    label: impl Fn(&Path) -> String,
+    tick: Tick,
 ) -> Result<(Put, Vec<PathBuf>), String> {
     let mut there = vec![];
     let (mut done, mut same, mut failed) = (vec![], 0, vec![]);
@@ -440,6 +453,10 @@ fn put_each(
             }
             Err(e) => failed.push(format!("{}：{e}", from.file_name().unwrap_or_default().to_string_lossy())),
         }
+    }
+    if !there.is_empty() {
+        let ticked = tick()?;
+        done.iter_mut().for_each(|op| op.ticked = ticked);
     }
     if !done.is_empty() {
         store.db().log_ops(&done)?;
@@ -650,11 +667,35 @@ pub fn note_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, copy: bo
     Ok(said)
 }
 
-/// 看以前学期或作业里的文件夹里面有什么。
+/// 看以前学期或交过的文件夹里面有什么。
 #[tauri::command(async)]
 pub fn study_folder(store: State<'_, Store>, path: PathBuf) -> Result<Vec<Entry>, String> {
     let dir = in_study(&store, &path)?;
     files::list(&dir).map_err(|e| format!("读不了这个文件夹：{e}"))
+}
+
+/// 提交一份 Tutorial 或 Lab，交了就算做完。
+#[tauri::command(async)]
+pub fn work_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, copy: bool) -> Result<Put, String> {
+    let root = store.db().folder_of_file(id)?;
+    let (dir, question) = store.db().make_work_dir(&root, id)?;
+    let same = |p: &Path| p.canonicalize().ok().zip(question.canonicalize().ok()).is_some_and(|(a, b)| a == b);
+    if !copy && paths.iter().any(|p| same(p)) {
+        let _ = std::fs::remove_dir(&dir);
+        return Err("这是题目本身，留在原来的地方了".into());
+    }
+    let items = paths.into_iter().map(|p| (p, dir.clone())).collect();
+    let tick = || Ok(store.db().tick_for_work(id)?.then_some(id));
+    let put = put_and(&store, items, copy, |_| String::new(), &tick);
+    // 一个都没放进去时，不留空文件夹；里面有东西的删不掉
+    let _ = std::fs::remove_dir(&dir);
+    let (put, _) = put?;
+    Ok(Put { said: put.said.replacen(if copy { "已复制" } else { "已移入" }, "已提交", 1), ..put })
+}
+
+#[tauri::command(async)]
+pub fn work_remove(store: State<'_, Store>, id: i64, path: PathBuf) -> Result<(), String> {
+    store.db().remove_work(id, &path)
 }
 
 #[tauri::command(async)]
@@ -712,6 +753,10 @@ pub fn undo_drop(store: State<'_, Store>) -> Result<Undone, String> {
         if !retry {
             store.db().mark_undone(op.id)?;
         }
+    }
+    // 全部撤回了，才把提交时顺便勾上的取消
+    if let (true, Some(file)) = (failed.is_empty(), ops.first().and_then(|o| o.ticked)) {
+        store.db().untick_after_undo(file)?;
     }
     Ok(Undone { back, binned, failed, again })
 }

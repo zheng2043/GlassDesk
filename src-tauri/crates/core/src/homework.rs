@@ -40,6 +40,13 @@ fn folder_name(name: &str) -> String {
     crate::names::safe_name(name, "Assignment")
 }
 
+/// 在 `parent` 这一层里，按磁盘给的编号找一个改过名的文件夹。
+pub(crate) fn same_folder(parent: &Path, disk: Option<&str>) -> Option<PathBuf> {
+    let disk = disk?;
+    let all = fs::read_dir(parent).ok()?.flatten().map(|e| e.path());
+    all.into_iter().find(|p| p.is_dir() && disk_id(p).as_deref() == Some(disk))
+}
+
 impl Db {
     /// 这份作业的文件夹。还没建过，或者被删了，就是空。
     fn homework_dir(&self, root: &Path, id: i64) -> Result<Option<PathBuf>> {
@@ -60,12 +67,7 @@ impl Db {
         }
         // 在资源管理器里改了名：在同一层里按编号找回来
         let Some(parent) = dir.parent() else { return Ok(None) };
-        let found = fs::read_dir(parent)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .find(|p| p.is_dir() && disk.is_some() && disk_id(p) == disk);
+        let found = same_folder(parent, disk.as_deref());
         if let Some(p) = &found {
             let name = p.file_name().unwrap_or_default().to_string_lossy();
             let folder = Path::new(&folder).with_file_name(&*name).to_string_lossy().replace('\\', "/");

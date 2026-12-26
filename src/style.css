@@ -408,8 +408,15 @@ button { cursor: default; }
   .empty { display: grid; place-items: center; min-height: 60%; padding: 0 30px; text-align: center; color: var(--dim); }
   .viewing { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 7px 5px 14px; border-radius: 20px; font-weight: 600; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
   .viewing .line { flex: 1; }
+  .work { display: grid; justify-items: start; gap: 8px; margin: 6px 10px 12px 42px; border-radius: 16px; }
+  .work .group { width: 100%; }
+  .submit { display: flex; align-items: center; gap: 8px; font-size: 12px; }
   .twisty svg { transition: transform 0.2s; }
   .twisty[aria-expanded='false'] svg { transform: rotate(-90deg); }
+  .bar > span .spin { background: none; border: 2px solid var(--faint); border-top-color: var(--accent); animation: turn 0.9s linear infinite reverse; }
+  .work .read-row { min-height: 38px; }
+  .work[data-hover] { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .read-row[data-hover] { background: color-mix(in oklab, var(--accent) 32%, transparent); }
 
   /* ---------- 学习 ---------- */
   .courses { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

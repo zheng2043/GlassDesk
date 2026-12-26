@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useState } from 'react'
 import { backend, type AppState, type Course, type Item, type Practice, type Role, type Sem } from '../backend'
-import { DropBar, dragSource, useFileDrop } from '../drop'
+import { DropBar, dragSource, useFileDrop, type FileDrop } from '../drop'
+import { Files } from '../Files'
 import { Back, Calendar, File, Folder, Note, Plus } from '../icons'
 import { activeSem } from '../school'
+import { Submit } from '../Submit'
 import { bare, offsetLabel, readyAfter, taskName } from '../todo'
 import { fail, refresh, useStudy } from '../useStudy'
 import type { Phase } from '../week'
@@ -100,6 +102,8 @@ function Courses({ state, open, view, onOlder }: { state: AppState; open: boolea
   // 目标写成「课程编号:分类」，分类为空时按文件名分；在看笔记时是「note:课件编号」
   const drop = useFileDrop<string>({
     target: (el) => {
+      const work = el?.closest<HTMLElement>('[data-work]')?.dataset.work
+      if (work) return `work:${work}`
       if (chapter) return `note:${chapter.id}`
       const role = el?.closest<HTMLElement>('[data-role]')?.dataset.role ?? ''
       if (course) return `${course.id}:${role}`
@@ -108,6 +112,7 @@ function Courses({ state, open, view, onOlder }: { state: AppState; open: boolea
     },
     drop: (paths, target, copy) => {
       const [id, role] = target.split(':')
+      if (id === 'work') return backend.workDrop(paths, Number(role), copy)
       if (id === 'note') return backend.noteDrop(paths, Number(role), copy)
       return backend.studyDrop(paths, Number(id), (role as Role) || null, copy)
     },
@@ -118,7 +123,7 @@ function Courses({ state, open, view, onOlder }: { state: AppState; open: boolea
 
   // 拖着文件在课程卡片上停一下就打开它，可以接着选放到哪一类
   useEffect(() => {
-    if (!hoverCourse || course) return
+    if (!hoverCourse || hoverCourse === 'work' || course) return
     const t = setTimeout(() => select(Number(hoverCourse)), 800)
     return () => clearTimeout(t)
   }, [hoverCourse, course])
@@ -150,14 +155,14 @@ function Courses({ state, open, view, onOlder }: { state: AppState; open: boolea
     setReady(on && course ? readyAfter(course, item).map(taskName).join('、') : '')
     attempt(backend.studyRead(item.id!, on))
   }
-  const to = chapter ? `${bare(chapter.name)} 的笔记` : [data.courses.find((c) => String(c.id) === hoverCourse)?.name, hoverRole ? ROLES[hoverRole as Role] : '，按文件名分类'].join(hoverRole ? ' 的 ' : '')
+  const to = hoverCourse === 'work' ? '提交过的文件里' : chapter ? `${bare(chapter.name)} 的笔记` : [data.courses.find((c) => String(c.id) === hoverCourse)?.name, hoverRole ? ROLES[hoverRole as Role] : '，按文件名分类'].join(hoverRole ? ' 的 ' : '')
   return (
     <div className="drop !gap-4">
       {error && <p className="warn px-1" role="alert">{error}</p>}
       {course && chapter ? (
         <NoteView key={chapter.id} chapter={chapter} files={course.items.filter((i) => !i.typed && i.note_of.includes(chapter.id!))} hover={!!hover} attempt={attempt} reload={load} onBack={() => showNote(null)} />
       ) : course ? (
-        <CourseView course={course} dragging={!!hover} hoverRole={hoverRole} attempt={attempt} read={read} asked={asked} dismiss={() => setAsked(null)} openNote={(id) => (setAsked(null), showNote(id))} onBack={() => select(null)} />
+        <CourseView course={course} dragging={!!hover} hoverRole={hoverCourse === 'work' ? undefined : hoverRole} hoverWork={hoverCourse === 'work' ? Number(hoverRole) : null} drop={drop} attempt={attempt} read={read} asked={asked} dismiss={() => setAsked(null)} openNote={(id) => (setAsked(null), showNote(id))} onBack={() => select(null)} />
       ) : (
         <div className="courses">
           {data.courses.map((c) => (
@@ -211,8 +216,8 @@ type Read = (item: Item, on: boolean) => void
 /** 可选的错开数，超出范围的现有值也列出来 */
 const offsets = (now: number) => [...new Set([-2, -1, 0, 1, 2, 3, now])].sort((a, b) => a - b)
 
-function CourseView(props: { course: Course; dragging: boolean; hoverRole?: string; attempt: Attempt; read: Read; asked: number | null; dismiss: () => void; openNote: (id: number) => void; onBack: () => void }) {
-  const { course, dragging, hoverRole, attempt, read, asked, dismiss, openNote, onBack } = props
+function CourseView(props: { course: Course; dragging: boolean; hoverRole?: string; hoverWork: number | null; drop: FileDrop<string>; attempt: Attempt; read: Read; asked: number | null; dismiss: () => void; openNote: (id: number) => void; onBack: () => void }) {
+  const { course, dragging, hoverRole, hoverWork, drop, attempt, read, asked, dismiss, openNote, onBack } = props
   const of = (role: Role) => course.items.filter((i) => i.role === role)
   const shown = (role: Role) => role === 'chapter' || course.folders.some(([, r]) => r === role) || of(role).length > 0
   const extra = of('extra')
@@ -247,7 +252,7 @@ function CourseView(props: { course: Course; dragging: boolean; hoverRole?: stri
             {ROLES[role]}
             {role !== 'assignment' && of(role).length > 0 && <span>{progress(of(role))}</span>}
           </h2>
-          <Rows items={of(role)} attempt={attempt} read={read} notes={role === 'chapter' ? { has: (id) => notesOf(id).length > 0, open: openNote, asked, dismiss } : undefined} />
+          <Rows items={of(role)} attempt={attempt} read={read} notes={role === 'chapter' ? { has: (id) => notesOf(id).length > 0, open: openNote, asked, dismiss } : undefined} work={role === 'tutorial' || role === 'lab' ? { hover: hoverWork, drop } : undefined} />
         </section>
       ))}
       {notes.length > 0 && (
@@ -338,7 +343,15 @@ interface Notes {
   dismiss: () => void
 }
 
-function Rows({ items, attempt, read, notes }: { items: Item[]; attempt: Attempt; read: Read; notes?: Notes }) {
+interface Work {
+  /** 正拖着文件经过哪一份 */
+  hover: number | null
+  drop: FileDrop<string>
+}
+
+function Rows({ items, attempt, read, notes, work }: { items: Item[]; attempt: Attempt; read: Read; notes?: Notes; work?: Work }) {
+  /** 展开着提交记录的那一份 */
+  const [shown, setShown] = useState<number | null>(null)
   if (!items.length) return <p className="group dim px-3 py-3 text-[13px]">把文件拖到这里</p>
   // 来自不同的子文件夹时，才写明是哪个
   const many = new Set(items.map((i) => i.folder)).size > 1
@@ -373,7 +386,18 @@ function Rows({ items, attempt, read, notes }: { items: Item[]; attempt: Attempt
                 <Note width={18} height={18} />
               </button>
             )}
+            {work && i.id !== null && (
+              <button className="chip small" aria-expanded={shown === i.id} title={i.work.length ? '看自己提交过的' : '提交自己做好的文件'} onClick={() => setShown(shown === i.id ? null : i.id)}>
+                {i.work.length ? `已交 ${i.work.length}` : '提交'}
+              </button>
+            )}
           </div>
+          {work && shown === i.id && (
+            <div className="work" data-work={i.id} data-hover={work.hover === i.id || undefined}>
+              <Files items={i.work} attempt={attempt} remove={(path) => attempt(backend.workRemove(i.id!, path))} />
+              <Submit id={i.id!} drop={work.drop} />
+            </div>
+          )}
           {notes && notes.asked === i.id && (
             <div className="ask-note">
               <span>要加一条自己的笔记吗？</span>

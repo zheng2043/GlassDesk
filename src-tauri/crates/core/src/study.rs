@@ -2,10 +2,10 @@
 //! 改名、移动或替换文件后，靠磁盘给文件的编号认出它还是同一个，已读记录不会丢。
 use crate::{
     db::{err, Db, Result},
-    files::{hidden, mtime},
+    files::{hidden, mtime, Entry},
     matching::{self, Decision, Link},
     names::{check_folder_name, folder_role, folder_span, natural, role_of, span, Role, Span},
-    notes,
+    notes, work,
 };
 use rusqlite::params;
 use serde::Serialize;
@@ -45,6 +45,11 @@ pub struct Item {
     /// 在 App 里写的那份
     pub typed: bool,
     pub preview: Option<String>,
+    /// 只有 Tutorial 和 Lab 有：自己交过的
+    pub work: Vec<Entry>,
+    /// 在 `My work` 里
+    #[serde(skip)]
+    pub(crate) mine: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -117,6 +122,7 @@ struct Walk<'a> {
     /// `Week 3` 这样的文件夹里什么都可能有，里面的文件各自看名字
     mixed: bool,
     span: Option<Span>,
+    mine: bool,
 }
 
 fn add(out: &mut Vec<Item>, root: &Path, f: Found, w: &Walk) {
@@ -130,6 +136,8 @@ fn add(out: &mut Vec<Item>, root: &Path, f: Found, w: &Walk) {
         note_of: vec![],
         typed: false,
         preview: None,
+        work: vec![],
+        mine: w.mine,
         name: f.name,
         path: f.path,
         role,
@@ -149,8 +157,11 @@ fn walk(out: &mut Vec<Item>, root: &Path, dir: &Path, w: &Walk, depth: u32) {
         }
         // 作业、笔记和其他资料只列第一层，子文件夹整个当一项
         let whole = matches!(w.role, Role::Assignment | Role::Note | Role::Extra) && !w.mixed;
+        let mine = f.dir && depth == 1 && !w.mixed && matches!(w.role, Role::Tutorial | Role::Lab) && work::is_mine(&f.name);
         if !f.dir || whole {
             add(out, root, f, w);
+        } else if mine {
+            walk(out, root, &f.path, &Walk { role: Role::Extra, span: None, mine, ..*w }, depth + 1);
         } else if depth < MAX_DEPTH {
             let span = w.span.or_else(|| folder_span(&f.name));
             walk(out, root, &f.path, &Walk { span, ..*w }, depth + 1);
@@ -161,7 +172,7 @@ fn walk(out: &mut Vec<Item>, root: &Path, dir: &Path, w: &Walk, depth: u32) {
 /// 读一门课的文件夹。`chosen` 是用户手动改过的分类。
 fn read_course(dir: &Path, chosen: &HashMap<String, Role>) -> io::Result<(Vec<(String, Role)>, Vec<Item>)> {
     let (mut folders, mut items) = (vec![], vec![]);
-    let loose = Walk { folder: "", role: Role::Chapter, mixed: true, span: None };
+    let loose = Walk { folder: "", role: Role::Chapter, mixed: true, span: None, mine: false };
     for f in entries(dir)? {
         if !f.dir {
             add(&mut items, dir, f, &loose);
@@ -173,7 +184,7 @@ fn read_course(dir: &Path, chosen: &HashMap<String, Role>) -> io::Result<(Vec<(S
         let role = manual.or(guess).unwrap_or(Role::Extra);
         // Week 3、Lecture 3 是「第三次课的全部东西」，Tutorials 则整个都是 Tutorial
         let mixed = manual.is_none() && span.is_some() && role == Role::Chapter;
-        walk(&mut items, dir, &f.path, &Walk { folder: &f.name, role, mixed, span }, 1);
+        walk(&mut items, dir, &f.path, &Walk { folder: &f.name, role, mixed, span, mine: false }, 1);
         folders.push((f.name, role));
     }
     folders.sort_by(|a, b| natural(&a.0, &b.0));
@@ -228,6 +239,7 @@ impl Db {
         self.match_files(sem, &mut courses)?;
         self.link(&mut courses)?;
         self.fill_notes(&mut courses)?;
+        self.fill_work(&mut courses)?;
         Ok(courses)
     }
 
@@ -462,6 +474,19 @@ impl Db {
         self.0
             .execute("UPDATE file SET read_at = CASE WHEN ?2 THEN datetime('now') END WHERE id = ?1", params![file, on])
             .map_err(err)?;
+        // 你自己动过这个勾，撤销提交时就不再管它
+        self.0.execute("UPDATE file_op SET ticked = NULL WHERE ticked = ?1", [file]).map_err(err)?;
+        Ok(())
+    }
+
+    /// 交了就算做完。本来就勾着的返回假。
+    pub fn tick_for_work(&self, file: i64) -> Result<bool> {
+        let n = self.0.execute("UPDATE file SET read_at = datetime('now') WHERE id = ?1 AND read_at IS NULL", [file]).map_err(err)?;
+        Ok(n > 0)
+    }
+
+    pub fn untick_after_undo(&self, file: i64) -> Result<()> {
+        self.0.execute("UPDATE file SET read_at = NULL WHERE id = ?1", [file]).map_err(err)?;
         Ok(())
     }
 
