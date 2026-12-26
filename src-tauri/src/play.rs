@@ -162,9 +162,15 @@ fn root(store: &Store) -> Result<PathBuf, String> {
     }
 }
 
-fn find(store: &Store, id: i64) -> Result<(PathBuf, Game), String> {
+/// 先问完文件夹再要数据库。写在一行里会自己等自己，整个 App 卡死。
+fn all_games(store: &Store) -> Result<(PathBuf, Vec<Game>), String> {
     let root = root(store)?;
     let all = store.db().games(&root, &stamp().1)?;
+    Ok((root, all))
+}
+
+fn find(store: &Store, id: i64) -> Result<(PathBuf, Game), String> {
+    let (root, all) = all_games(store)?;
     all.into_iter().find(|g| g.id == id).map(|g| (root, g)).ok_or("找不到这个游戏，可能刚被移走了".into())
 }
 
@@ -402,7 +408,7 @@ fn link_to(exe: &Path, root: &Path) -> std::io::Result<Dropped> {
 /// 哪些游戏不在了，和有没有还没等到结果的。慢的硬盘最多等 3 秒，这期间图标照常显示。
 #[tauri::command(async)]
 pub fn games_gone(store: State<'_, Store>) -> Result<(Vec<(i64, Presence)>, bool), String> {
-    let all = store.db().games(&root(&store)?, &stamp().1)?;
+    let (_, all) = all_games(&store)?;
     Ok(gone::find(all.into_iter().map(|g| (g.id, Item::File(g.path))).collect(), PATIENCE))
 }
 
@@ -459,4 +465,26 @@ pub fn game_exe(store: State<'_, Store>, play: State<'_, Play>, id: i64, exe: Op
 #[tauri::command(async)]
 pub fn game_adjust(store: State<'_, Store>, id: i64, minutes: i64) -> Result<(), String> {
     store.db().adjust_play(id, &stamp().0, minutes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glassdesk_core::{db::Db, once::Once};
+
+    /// 0.15.1 和 0.16.0 在这里卡死过：打开游戏页以后，别的页也读不出来
+    #[test]
+    fn looking_for_games_leaves_the_database_free() {
+        let dir = std::env::temp_dir().join(format!("gd-play-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Hades.url"), "[InternetShortcut]\r\nURL=steam://rungameid/1145360\r\n").unwrap();
+        let store = Store(Once::new(Db::memory().unwrap()));
+        assert!(all_games(&store).is_err());
+        store.db().set("games_root", &dir.to_string_lossy()).unwrap();
+        let (root, all) = all_games(&store).unwrap();
+        assert_eq!((root, all.len()), (dir.clone(), 1));
+        assert!(find(&store, all[0].id).is_ok());
+        assert!(store.db().get("games_root").is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

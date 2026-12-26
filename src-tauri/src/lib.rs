@@ -10,8 +10,8 @@ mod play;
 mod shortcuts;
 
 use dock::Dock;
-use glassdesk_core::{autohide::OpenedBy, db::Db, web::Ai, win32};
-use std::sync::{Arc, Mutex, MutexGuard};
+use glassdesk_core::{autohide::OpenedBy, db::Db, once::{Held, Once}, web::Ai, win32};
+use std::sync::Arc;
 use tauri::{
     menu::{Menu, MenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -19,12 +19,11 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
-pub struct Store(Mutex<Db>);
+pub struct Store(Once<Db>);
 
 impl Store {
-    /// 某次操作出错后数据库连接仍然可用，不必跟着报错。
-    pub fn db(&self) -> MutexGuard<'_, Db> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    pub fn db(&self) -> Held<'_, Db> {
+        self.0.lock()
     }
 }
 
@@ -46,7 +45,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     let theme = db.get("theme");
     let onboarded = db.get("onboarded").is_some();
-    app.manage(Store(Mutex::new(db)));
+    app.manage(Store(Once::new(db)));
     app.manage(shortcuts::Shortcuts::default());
 
     let dock = Dock::create(&handle)?;

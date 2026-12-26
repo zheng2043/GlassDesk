@@ -10,6 +10,7 @@ pub mod matching;
 pub mod names;
 pub mod notes;
 pub mod notify;
+pub mod once;
 pub mod presence;
 pub mod remind;
 pub mod school;
