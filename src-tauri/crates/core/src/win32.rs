@@ -3,7 +3,6 @@ use crate::geometry::{is_drag, Monitor, Rect};
 use std::{ffi::c_void, mem::size_of, os::windows::ffi::OsStrExt, path::Path, time::Duration};
 use windows::{
     core::{w, BOOL, HSTRING, PCWSTR},
-    Wdk::System::SystemServices::RtlGetVersion,
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM, POINT, RECT},
         Graphics::{
@@ -17,11 +16,7 @@ use windows::{
             GetFileInformationByHandle, MoveFileExW, BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS,
             FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, MOVEFILE_WRITE_THROUGH,
         },
-        System::{
-            Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
-            Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD},
-            SystemInformation::OSVERSIONINFOW,
-        },
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{
@@ -36,14 +31,6 @@ use windows::{
 
 fn hwnd(h: isize) -> HWND {
     HWND(h as *mut c_void)
-}
-
-pub fn build_number() -> u32 {
-    let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
-    unsafe {
-        let _ = RtlGetVersion(&mut v);
-    }
-    v.dwBuildNumber
 }
 
 fn rect(r: RECT) -> Rect {
@@ -280,22 +267,6 @@ pub fn fullscreen() -> Fullscreen {
     }
 }
 
-pub fn transparency_enabled() -> bool {
-    let (mut value, mut size) = (1u32, 4u32);
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("EnableTransparency"),
-            RRF_RT_REG_DWORD,
-            None,
-            Some(&mut value as *mut _ as *mut c_void),
-            Some(&mut size),
-        )
-    };
-    status.is_err() || value != 0
-}
-
 /// 启动阶段出错时用，此时界面还没有起来。
 pub fn alert(text: &str) {
     let text = windows::core::HSTRING::from(text);
@@ -426,12 +397,11 @@ mod tests {
 
     #[test]
     fn system_queries_answer() {
-        assert!(build_number() > 0);
         let ms = monitors();
         assert_eq!(ms.iter().filter(|m| m.primary).count(), 1);
         assert!(ms.iter().all(|m| m.scale >= 1.0 && m.full.w > 0 && m.name().contains("DISPLAY")));
         assert!(cursor_pos().is_some());
-        let _ = (fullscreen(), transparency_enabled(), mouse_down(), ctrl_down(), foreground());
+        let _ = (fullscreen(), mouse_down(), ctrl_down(), foreground());
         next_frame();
     }
 }

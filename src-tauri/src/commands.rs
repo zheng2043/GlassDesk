@@ -1,6 +1,6 @@
 //! 界面能调用的操作。
 use crate::{
-    dock::{Bubble, Dock, Health, Opened},
+    dock::{Bubble, Dock, Opened},
     notices::Notices,
     shortcuts::{self, Binding},
     Store,
@@ -36,14 +36,11 @@ pub struct AppState {
     assignments: Vec<Assignment>,
     /// 学习文件夹里有哪些课
     courses: Vec<String>,
-    health: Health,
-    windows_build: u32,
-    webview: String,
     version: &'static str,
 }
 
 #[tauri::command]
-pub fn app_state(app: AppHandle, store: State<Store>, dock: State<Arc<Dock>>) -> Result<AppState, String> {
+pub fn app_state(app: AppHandle, store: State<Store>) -> Result<AppState, String> {
     let (settings, term, exams, assignments) = {
         let db = store.db();
         (db.settings()?, db.term()?, db.exams()?, db.assignments()?)
@@ -57,9 +54,6 @@ pub fn app_state(app: AppHandle, store: State<Store>, dock: State<Arc<Dock>>) ->
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         exams,
         assignments,
-        health: dock.health(),
-        windows_build: dock.build(),
-        webview: tauri::webview_version().unwrap_or_default(),
         version: env!("CARGO_PKG_VERSION"),
     })
 }

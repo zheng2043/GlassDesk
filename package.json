@@ -1,7 +1,7 @@
 {
   "name": "glassdesk",
   "private": true,
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "贴边收起的毛玻璃学习与游戏面板，Windows 专用",
   "license": "MIT",
   "author": "WJ",

@@ -110,9 +110,6 @@ export interface AppState {
   courses: string[]
   shortcuts: Shortcut[]
   autostart: boolean
-  health: { glass: string; seeThrough: boolean | null; scale: number }
-  windowsBuild: number
-  webview: string
   version: string
 }
 export interface Backdrop {

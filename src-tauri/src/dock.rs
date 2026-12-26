@@ -59,16 +59,6 @@ pub struct Bubble {
     backdrop: Option<Backdrop>,
 }
 
-/// 显示在设置页最下面，出问题时一次就能看清原因。
-#[derive(Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Health {
-    glass: String,
-    /// 展开后，窗口透明的角落是否真的露出了桌面
-    see_through: Option<bool>,
-    scale: f64,
-}
-
 struct Inner {
     open: bool,
     auto: AutoHide,
@@ -86,7 +76,6 @@ struct Inner {
     last_bubble: Option<chrono::NaiveDateTime>,
     /// 网页可能比第一次展开加载得慢，留一份给它来取
     opened: Option<Opened>,
-    health: Health,
     /// 正停在 AI 页，面板放大
     wide: bool,
 }
@@ -97,7 +86,6 @@ pub struct Dock {
     panel: WebviewWindow,
     pill_hwnd: isize,
     panel_hwnd: isize,
-    build: u32,
     inner: Mutex<Inner>,
     wake: Condvar,
     /// 每次展开或收起加一，收起到一半又展开时，旧的隐藏动作看到数字变了就作罢
@@ -143,7 +131,6 @@ impl Dock {
             panel,
             pill_hwnd,
             panel_hwnd,
-            build: win32::build_number(),
             inner: Mutex::new(Inner {
                 open: false,
                 auto: AutoHide::new(OpenedBy::FileDrag),
@@ -157,7 +144,6 @@ impl Dock {
                 bubble: None,
                 last_bubble: None,
                 opened: None,
-                health: Health::default(),
                 wide: false,
             }),
             wake: Condvar::new(),
@@ -185,45 +171,25 @@ impl Dock {
         geometry::chosen_monitor(&win32::monitors(), edge, screen.as_deref()).map(|m| (m, edge, pos))
     }
 
-    pub fn build(&self) -> u32 {
-        self.build
-    }
-
     pub fn opened(&self) -> Option<Opened> {
         self.lock().opened.clone()
     }
 
-    pub fn health(&self) -> Health {
-        self.lock().health.clone()
-    }
-
     /// 截下 `area` 背后的桌面。用户选了纯色或截图失败时没有。
     /// 玻璃是自己画的，所以不看系统的「透明效果」开关，只看 GlassDesk 自己的设置。
-    fn glass(&self, area: Rect) -> Result<Backdrop, &'static str> {
+    fn glass(&self, area: Rect) -> Option<Backdrop> {
         if self.setting("glass").as_deref() == Some("solid") {
-            return Err("已选纯色");
+            return None;
         }
         let (w, h) = ((area.w / SAMPLE).max(1), (area.h / SAMPLE).max(1));
-        win32::capture(area, w, h).map(|px| backdrop_image(&px, w, h)).ok_or("截取背景失败")
+        win32::capture(area, w, h).map(|px| backdrop_image(&px, w, h))
     }
 
-    /// 面板用的背景，顺便记下诊断信息。
+    /// 面板用的背景，顺便记下它是对着哪个窗口取的。
     fn backdrop(&self, area: Rect) -> Option<Backdrop> {
-        let began = Instant::now();
-        let result = self.glass(area);
-        let mut s = self.lock();
-        s.behind = win32::foreground();
-        s.health.glass = match &result {
-            Ok(b) => format!(
-                "玻璃 {} ms，亮度 {}–{}，系统透明效果{}",
-                began.elapsed().as_millis(),
-                b.darkest,
-                b.brightest,
-                if win32::transparency_enabled() { "开" } else { "关" }
-            ),
-            Err(why) => format!("纯色（{why}）"),
-        };
-        result.ok()
+        let backdrop = self.glass(area);
+        self.lock().behind = win32::foreground();
+        backdrop
     }
 
     pub fn open(self: &Arc<Self>, by: OpenedBy, section: Option<&str>) {
@@ -243,7 +209,6 @@ impl Dock {
             s.open = true;
             s.zone = geometry::keep_open_zone(&monitor, edge, pos, s.wide);
             s.suspended = false;
-            s.health.scale = monitor.scale;
             was
         };
         if was_open {
@@ -257,33 +222,15 @@ impl Dock {
             win32::next_frame();
             let area = geometry::panel_window(&monitor, edge, pos, self.lock().wide);
             let backdrop = self.backdrop(area);
-            let corner = win32::capture(Rect { w: 4, h: 4, ..area }, 1, 1);
             win32::place(self.panel_hwnd, area, true);
             let opened = Opened { section: section.map(Into::into), backdrop };
             self.lock().opened = Some(opened.clone());
             let _ = self.panel.emit_to("panel", "panel-opened", opened);
-            self.check_corner(area, corner);
         }
         if by == OpenedBy::Focus {
             win32::focus(self.panel_hwnd);
         }
         self.wake.notify_all();
-    }
-
-    /// 面板窗口最外面的角落应当完全透明：展开前后截到的颜色该是一样的。
-    fn check_corner(self: &Arc<Self>, area: Rect, before: Option<Vec<u8>>) {
-        let dock = self.clone();
-        let turn = self.motion.load(SeqCst);
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(600));
-            let after = win32::capture(Rect { w: 4, h: 4, ..area }, 1, 1);
-            if let (Some(a), Some(b)) = (before, after) {
-                if dock.motion.load(SeqCst) == turn {
-                    let same = a.iter().zip(&b).take(3).all(|(a, b)| a.abs_diff(*b) < 24);
-                    dock.lock().health.see_through = Some(same);
-                }
-            }
-        });
     }
 
     pub fn close(self: &Arc<Self>) {
@@ -586,7 +533,7 @@ impl Dock {
             return None;
         };
         let area = geometry::bubble_window(&m, edge, pos);
-        let backdrop = self.glass(area).ok();
+        let backdrop = self.glass(area);
         win32::place(hwnd, area, true);
         let now = chrono::Local::now().naive_local();
         self.lock().last_bubble = Some(now);

@@ -37,10 +37,7 @@ export function mock(): Backend {
           { id: 6, course: '操作系统', name: 'Project', due_date: null, due_time: null, kind: 'group', note: '', submitted: false },
         ],
     courses: q.has('new') ? [] : ['数据结构', '概率论', '操作系统', '线性代数'],
-    health: { glass: '玻璃 14 ms，亮度 12–168，系统透明效果开', seeThrough: true, scale: 1 },
-    windowsBuild: 26100,
-    webview: '143.0.0.0',
-    version: '0.15.1',
+    version: '0.15.2',
   }
   if (!q.has('new') && !q.has('nows')) state.settings.workspace_root = 'D:\\code'
   const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))

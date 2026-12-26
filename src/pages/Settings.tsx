@@ -45,7 +45,7 @@ export function Settings({ state, onAi }: { state: AppState; onAi: () => void })
           <input type="checkbox" className="switch" checked={state.autostart} onChange={(e) => void backend.setAutostart(e.target.checked)} />
         </label>
       </Group>
-      <Diagnostics state={state} />
+      <p className="note pt-0 text-center">GlassDesk {state.version}</p>
     </div>
   )
 }
@@ -176,30 +176,5 @@ function Slider({ label, setting, value }: { label: string; setting: string; val
       <span>{label}</span>
       <input type="range" min={0} max={1} step={0.05} value={v} aria-valuetext={`${Math.round(v * 100)}%`} onChange={(e) => setV(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
     </label>
-  )
-}
-
-/** 出问题时把这一段发过来，就不用来回猜。 */
-function Diagnostics({ state }: { state: AppState }) {
-  const [copied, setCopied] = useState(false)
-  const { glass, seeThrough, scale } = state.health
-  const text = [
-    `GlassDesk ${state.version}`,
-    `Windows ${state.windowsBuild}`,
-    `WebView2 ${state.webview}`,
-    `缩放 ${Math.round(scale * 100)}%`,
-    `背景：${glass}`,
-    `窗口透明：${seeThrough === null ? '还没检测' : seeThrough ? '正常' : '异常'}`,
-  ].join('\n')
-  const copy = async () => {
-    await navigator.clipboard.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
-  return (
-    <Group title="诊断" note="显示不对时，点复制再发给我。里面没有文件名或个人信息。">
-      <pre className="px-3 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap">{text}</pre>
-      <Action onClick={copy}>{copied ? '已复制' : '复制'}</Action>
-    </Group>
   )
 }
