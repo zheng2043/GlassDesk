@@ -9,7 +9,7 @@ import { useApps } from './Life'
 
 /** 换到别的页再回来时，展开着的文件夹还展开着 */
 const opened = new Set<string>()
-/** 放到应用那一排，或某个文件夹；空字符串代表工作台文件夹本身 */
+/** 放到应用那一排，或某个文件夹；空字符串代表工作台文件夹里的 Files */
 type Target = 'apps' | `in:${string}`
 
 /** 工作台：上面是工作用的应用，下面是文件。 */
@@ -63,7 +63,7 @@ export function Workspace({ state, open }: { state: AppState; open: boolean }) {
   const name = root?.split(/[\\/]/).filter(Boolean).pop()
   return (
     <div className="drop !gap-4">
-      {apps.error && <p className="warn px-1" role="alert">{apps.error}</p>}
+      {(apps.error || (root && apps.data?.note)) && <p className="warn px-1" role="alert">{apps.error || apps.data?.note}</p>}
       {apps.data && (
         <Shelf
           group={null}
@@ -108,11 +108,20 @@ export function Workspace({ state, open }: { state: AppState; open: boolean }) {
               <p className="note">按住文件往外拖，可以放到桌面、别的文件夹或聊天窗口</p>
             </>
           )}
+          {data && data.loose.length > 0 && (
+            <div className="group mt-2">
+              <div className="row">
+                <span className="dim min-w-0 !shrink text-[12.5px]">还有 {data.loose.length} 项直接放在「{name}」里</span>
+                <button className="chip small" title="移进里面的 Files 文件夹，10 秒内可以撤销" onClick={() => void drop.run(backend.workspaceTidy())}>移进 Files</button>
+              </div>
+              <Rows entries={data.loose} inner={inner} into={into} toggle={toggle} reload={load} say={say} />
+            </div>
+          )}
         </Fold>
       </section>
       <DropBar
         drop={drop}
-        to={into?.split(/[\\/]/).pop() || '工作台'}
+        to={into?.split(/[\\/]/).pop() || 'Files'}
         verb={drop.hover?.target === 'apps' ? '添加到应用，桌面上的图标不会动' : undefined}
       />
     </div>

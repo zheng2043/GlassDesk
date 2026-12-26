@@ -202,6 +202,8 @@ pub fn run() {
             apps::app_add,
             apps::app_add_listed,
             apps::app_drag,
+            apps::apps_reveal,
+            commands::workspace_tidy,
             apps::apps_gone,
             apps::app_remove,
             apps::app_start,

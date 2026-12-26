@@ -158,6 +158,16 @@ pub fn stamp(p: &Path) -> io::Result<(i64, i64)> {
     Ok((m.len() as i64, mtime(&m)))
 }
 
+/// 改名或移到同一个盘的别处，绝不覆盖。
+pub(crate) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+    rename_new(from, to)
+}
+
+/// 移到别处，换了盘也行，绝不覆盖。
+pub(crate) fn move_far(from: &Path, to: &Path) -> io::Result<()> {
+    move_new(from, to)
+}
+
 /// 放进回收站，不永久删除。
 pub fn to_bin(path: &Path) -> io::Result<()> {
     recycle(path)

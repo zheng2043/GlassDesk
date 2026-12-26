@@ -1,4 +1,4 @@
-//! 工作台和生活页上的应用。这里只记名单：原来的快捷方式和程序都不动，从面板移除也只是划掉一行。
+//! 工作台和生活页上的应用的名单。它们的快捷方式放在哪里，见 `shelves`。
 use crate::db::{err, Db, Result};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
@@ -7,11 +7,18 @@ use serde::Serialize;
 pub struct App {
     pub id: i64,
     pub name: String,
-    /// Windows 应用列表里的编号；为空时是 App 自己存的一份快捷方式
+    /// 在哪个分组，空的是工作台
+    #[serde(skip)]
+    pub group: Option<i64>,
+    /// Windows 应用列表里的编号；为空时靠快捷方式打开
     #[serde(skip)]
     pub listed: Option<String>,
+    /// 0.16 以前存的那份，名字是一串数字。放进分组的文件夹后就空了
     #[serde(skip)]
     pub link: Option<String>,
+    /// 在分组文件夹里的文件名
+    #[serde(skip)]
+    pub file: Option<String>,
     /// 从应用列表里加的，当时指着哪个程序
     #[serde(skip)]
     pub target: Option<String>,
@@ -21,8 +28,8 @@ pub struct App {
 pub enum From<'a> {
     /// Windows 应用列表：编号，和它指着的程序
     List(&'a str, Option<&'a str>),
-    /// App 自己存的那份快捷方式
-    Link(&'a str),
+    /// 分组文件夹里的快捷方式
+    File(&'a str),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -33,19 +40,19 @@ pub struct Group {
 }
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<App> {
-    Ok(App { id: r.get(0)?, name: r.get(1)?, listed: r.get(2)?, link: r.get(3)?, target: r.get(4)? })
+    Ok(App { id: r.get(0)?, name: r.get(1)?, listed: r.get(2)?, link: r.get(3)?, target: r.get(4)?, file: r.get(5)?, group: r.get(6)? })
 }
 
 impl Db {
     /// `group` 为空时是工作台上的。
     pub fn apps(&self, group: Option<i64>) -> Result<Vec<App>> {
-        let mut st = self.0.prepare("SELECT id, name, listed, link, target FROM app WHERE app_group IS ?1 ORDER BY id").map_err(err)?;
+        let mut st = self.0.prepare("SELECT id, name, listed, link, target, file, app_group FROM app WHERE app_group IS ?1 ORDER BY id").map_err(err)?;
         let all = st.query_map([group], row).map_err(err)?;
         all.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
     pub fn app(&self, id: i64) -> Result<App> {
-        let found = self.0.query_row("SELECT id, name, listed, link, target FROM app WHERE id = ?1", [id], row).optional().map_err(err)?;
+        let found = self.0.query_row("SELECT id, name, listed, link, target, file, app_group FROM app WHERE id = ?1", [id], row).optional().map_err(err)?;
         found.ok_or("它已经从面板移除了".into())
     }
 
@@ -60,12 +67,12 @@ impl Db {
         if self.has_app(group, name)? {
             return Ok(false);
         }
-        let (listed, target, link) = match from {
+        let (listed, target, file) = match from {
             From::List(id, target) => (Some(id), target, None),
-            From::Link(file) => (None, None, Some(file)),
+            From::File(file) => (None, None, Some(file)),
         };
         self.0
-            .execute("INSERT INTO app (app_group, name, listed, link, target) VALUES (?1, ?2, ?3, ?4, ?5)", params![group, name, listed, link, target])
+            .execute("INSERT INTO app (app_group, name, listed, target, file) VALUES (?1, ?2, ?3, ?4, ?5)", params![group, name, listed, target, file])
             .map_err(err)?;
         Ok(true)
     }
@@ -74,15 +81,13 @@ impl Db {
         Ok(self.apps(group)?.iter().any(|a| a.name.to_lowercase() == name.to_lowercase()))
     }
 
-    /// 返回它用的那份快捷方式，好把那份副本删掉。
-    pub fn remove_app(&self, id: i64) -> Result<Option<String>> {
-        let link = self.0.query_row("SELECT link FROM app WHERE id = ?1", [id], |r| r.get(0)).optional().map_err(err)?.flatten();
+    pub(crate) fn forget_app(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM app WHERE id = ?1", [id]).map_err(err)?;
-        Ok(link)
+        Ok(())
     }
 
-    /// 没有 `id` 时新建一个。
-    pub fn save_app_group(&self, id: Option<i64>, name: &str) -> Result<()> {
+    /// 这个名字能不能用。`id` 是正在改名的那个。
+    pub(crate) fn check_group(&self, id: Option<i64>, name: &str) -> Result<()> {
         let name = name.trim();
         if name.is_empty() {
             return Err("请写分组的名字".into());
@@ -90,20 +95,14 @@ impl Db {
         if self.app_groups()?.iter().any(|g| g.name == name && Some(g.id) != id) {
             return Err(format!("已经有一个叫「{name}」的分组"));
         }
-        match id {
-            Some(id) => self.0.execute("UPDATE app_group SET name = ?2 WHERE id = ?1", params![id, name]),
-            None => self.0.execute("INSERT INTO app_group (name) VALUES (?1)", [name]),
-        }
-        .map_err(err)?;
         Ok(())
     }
 
-    /// 连同里面的应用一起移除，返回要删的副本。
-    pub fn remove_app_group(&self, id: i64) -> Result<Vec<String>> {
-        let links = self.apps(Some(id))?.into_iter().filter_map(|a| a.link).collect();
+    /// 连同里面的应用一起划掉。
+    pub(crate) fn forget_group(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM app WHERE app_group = ?1", [id]).map_err(err)?;
         self.0.execute("DELETE FROM app_group WHERE id = ?1", [id]).map_err(err)?;
-        Ok(links)
+        Ok(())
     }
 }
 
@@ -117,30 +116,29 @@ mod tests {
         let names = |db: &Db| db.app_groups().unwrap().into_iter().map(|g| g.name).collect::<Vec<_>>();
         assert_eq!(names(&db), ["社交", "音乐", "影视"]);
         let social = db.app_groups().unwrap()[0].id;
-        assert!(db.add_app(None, "VS Code", From::Link("1.lnk")).unwrap());
+        assert!(db.add_app(None, "VS Code", From::File("1.lnk")).unwrap());
         assert!(db.add_app(Some(social), "Discord", From::List("com.squirrel.Discord", Some("C:\\d.exe"))).unwrap());
-        assert!(!db.add_app(Some(social), "discord", From::Link("2.lnk")).unwrap(), "同一组里不重复");
-        assert!(db.add_app(None, "Discord", From::Link("3.lnk")).unwrap(), "两处都要也行");
+        assert!(!db.add_app(Some(social), "discord", From::File("2.lnk")).unwrap(), "同一组里不重复");
+        assert!(db.add_app(None, "Discord", From::File("3.lnk")).unwrap(), "两处都要也行");
         assert_eq!(db.apps(None).unwrap().len(), 2);
         assert_eq!(db.app_groups().unwrap()[0].apps[0].listed.as_deref(), Some("com.squirrel.Discord"));
         assert_eq!(db.app_groups().unwrap()[0].apps[0].target.as_deref(), Some("C:\\d.exe"));
 
         let code = db.apps(None).unwrap()[0].id;
-        assert_eq!(db.remove_app(code).unwrap().as_deref(), Some("1.lnk"));
-        assert_eq!(db.remove_app(code).unwrap(), None);
+        db.forget_app(code).unwrap();
         assert!(db.app(code).is_err());
 
-        db.save_app_group(None, " 学车 ").unwrap();
-        assert!(db.save_app_group(None, "音乐").is_err() && db.save_app_group(None, " ").is_err());
-        db.save_app_group(Some(social), "聊天").unwrap();
-        assert_eq!(names(&db), ["聊天", "音乐", "影视", "学车"]);
-        db.add_app(Some(social), "QQ", From::Link("4.lnk")).unwrap();
-        assert_eq!(db.remove_app_group(social).unwrap(), ["4.lnk"]);
+        assert!(db.check_group(None, "音乐").is_err() && db.check_group(None, " ").is_err());
+        assert!(db.check_group(Some(social), "社交").is_ok());
+        let new = |name: &str| db.0.execute("INSERT INTO app_group (name) VALUES (?1)", [name]).unwrap();
+        new("学车");
+        db.add_app(Some(social), "QQ", From::File("4.lnk")).unwrap();
+        db.forget_group(social).unwrap();
         assert_eq!(names(&db), ["音乐", "影视", "学车"]);
         // 删掉再建的不会用回旧编号，记着的开合状态不会串
         let last = db.app_groups().unwrap()[2].id;
-        db.remove_app_group(last).unwrap();
-        db.save_app_group(None, "新的").unwrap();
+        db.forget_group(last).unwrap();
+        new("新的");
         assert!(db.app_groups().unwrap()[2].id > last);
     }
 }

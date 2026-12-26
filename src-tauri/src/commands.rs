@@ -15,6 +15,7 @@ use glassdesk_core::{
     notes::{Note, Saved},
     school,
     sem::{Place, School, Sem},
+    shelves,
     study::{self, Course},
     term::{Dates, Plan},
     win32,
@@ -105,7 +106,7 @@ pub fn set_setting(
     if key.starts_with("shortcut.") {
         return Err("快捷键要用 set_shortcut 修改".into());
     }
-    if key.starts_with("sem_") || key == "school_root" || key == "school_sems" {
+    if key.starts_with("sem_") || key.starts_with("shelf_") || key == "school_root" || key == "school_sems" {
         return Err("学期和学校文件夹要在各自的页面修改".into());
     }
     store.db().set(&key, &value)?;
@@ -358,13 +359,34 @@ fn workspace(store: &Store) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     entries: Vec<Entry>,
+    /// 直接放在工作台文件夹里的，不在 Files 和 Apps 里
+    loose: Vec<Entry>,
+}
+
+/// 拖进工作台的文件放在这里。
+fn work_files(root: &Path) -> Result<PathBuf, String> {
+    ensure(root.join(shelves::FILES))
+}
+
+fn loose(root: &Path) -> Result<Vec<Entry>, String> {
+    let mut all = files::list(root).map_err(|e| format!("读不了这个文件夹：{e}"))?;
+    all.retain(|e| !(e.dir && [shelves::FILES, shelves::APPS].iter().any(|n| e.name.eq_ignore_ascii_case(n))));
+    Ok(all)
 }
 
 #[tauri::command(async)]
 pub fn workspace_list(store: State<'_, Store>) -> Result<Workspace, String> {
     let root = workspace(&store)?;
-    let entries = files::list(&root).map_err(|e| format!("读不了这个文件夹：{e}"))?;
-    Ok(Workspace { entries })
+    let entries = files::list(&work_files(&root)?).map_err(|e| format!("读不了这个文件夹：{e}"))?;
+    Ok(Workspace { entries, loose: loose(&root)? })
+}
+
+/// 把原来就在工作台文件夹里的移进 Files，可以撤销。
+#[tauri::command(async)]
+pub fn workspace_tidy(store: State<'_, Store>) -> Result<Put, String> {
+    let root = workspace(&store)?;
+    let dir = work_files(&root)?;
+    put_all(&store, loose(&root)?.into_iter().map(|e| (e.path, dir.clone())).collect(), false, |_| shelves::FILES.into())
 }
 
 /// `path` 必须在 `root` 里面；为空时指 `root` 本身。
@@ -486,7 +508,11 @@ pub fn workspace_drop(
     folder: Option<PathBuf>,
     copy: bool,
 ) -> Result<Put, String> {
-    let dir = inside(&workspace(&store)?, folder.as_deref())?;
+    let root = workspace(&store)?;
+    let dir = match &folder {
+        Some(f) => inside(&root, Some(f))?,
+        None => work_files(&root)?,
+    };
     put_all(&store, paths.into_iter().map(|p| (p, dir.clone())).collect(), copy, |_| String::new())
 }
 

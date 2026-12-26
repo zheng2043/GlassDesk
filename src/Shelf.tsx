@@ -20,7 +20,7 @@ interface Props {
   say: (e: unknown) => void
 }
 
-/** 一排应用：点一下打开。添加和移除都只动面板上的，桌面和电脑里的不变。 */
+/** 一排应用：点一下打开。添加和移除只动这个分组的文件夹，桌面上的和软件本身不变。 */
 export function Shelf({ group, title, apps, gone, settings, hover, run, attempt, say }: Props) {
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState(false)
@@ -83,7 +83,7 @@ export function Shelf({ group, title, apps, gone, settings, hover, run, attempt,
 function Tile({ app, gone, editing, say, onClick }: { app: App; gone?: Gone; editing: boolean; say: Props['say']; onClick: () => void }) {
   const icon = useIcon(`app${app.id}`, () => backend.appIcon(app.id))
   return (
-    <button className="game" data-editing={editing || undefined} data-gone={gone} title={gone && !editing ? `${app.name}\n${GONE[gone]}` : editing ? `从面板移除 ${app.name}，电脑里的不变` : `${app.name}\n点一下打开，按住可以拖出一个快捷方式`} {...(editing || gone ? {} : dragSource(() => backend.appDrag(app.id), say))} onClick={onClick}>
+    <button className="game" data-editing={editing || undefined} data-gone={gone} title={gone && !editing ? `${app.name}\n${GONE[gone]}` : editing ? `移除 ${app.name}：快捷方式进回收站，软件不变` : `${app.name}\n点一下打开，按住可以拖出一个快捷方式`} {...(editing || gone ? {} : dragSource(() => backend.appDrag(app.id), say))} onClick={onClick}>
       <span className="game-icon">
         <TileIcon src={icon}>
           <span className="letter">{[...app.name][0]}</span>
@@ -113,7 +113,7 @@ function GroupForm({ id, name, apps, attempt }: { id: number; name: string; apps
       <button className="chip yes" disabled={!clean || clean === name}>改名</button>
       <button type="button" className="chip danger" onClick={remove}>
         <Trash width={15} height={15} />
-        {sure ? `连同 ${apps} 个图标一起移除？` : '删除分组'}
+        {sure ? `连同 ${apps} 个图标放进回收站？` : '删除分组'}
       </button>
     </form>
   )

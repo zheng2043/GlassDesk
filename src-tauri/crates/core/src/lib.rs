@@ -15,6 +15,7 @@ pub mod presence;
 pub mod remind;
 pub mod school;
 pub mod sem;
+pub mod shelves;
 pub mod study;
 pub mod term;
 pub mod web;

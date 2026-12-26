@@ -56,12 +56,13 @@ export function mock(): Backend {
           { id: 6, course: '操作系统', name: 'Project', due_date: null, due_time: null, kind: 'group', note: '', submitted: false },
         ],
     courses: q.has('new') ? [] : ['数据结构', '概率论', '操作系统', '线性代数'],
-    version: '0.16.1',
+    version: '0.17.0',
   }
   if (when === 'holiday' || when === 'over' || when === 'waiting') state.exams = state.assignments = []
   const found: SchoolYear[] = [{ n: 1, name: 'Year 1', sems: [{ n: 1, name: 'sem1' }, { n: 2, name: 'sem2' }] }, { n: 2, name: 'Year 2', sems: [{ n: 1, name: 'sem1' }] }]
   if (!q.has('new') && !q.has('nows')) state.settings.workspace_root = 'D:\\code'
-  const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))
+  const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\Files\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))
+  const loose = q.has('loose') ? [{ name: '旧项目', path: 'D:\\code\\旧项目', dir: true, modified: Date.now() - 9e8 }, { name: 'todo.txt', path: 'D:\\code\\todo.txt', dir: false, modified: Date.now() - 9e7 }] : []
   const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
   let nextId = 1
   const item = (course: string, folder: string, name: string, role: Role, read = false, dir = false): Item => ({
@@ -97,6 +98,7 @@ export function mock(): Backend {
   if (!q.has('nowork')) study.courses[0].items.find((i) => i.name === 'Tut1.pdf')!.work = [doc('answer.docx'), doc('linked-list', true)]
   const some = (...names: string[]) => (q.has('empty') ? [] : names.map((name) => ({ id: nextId++, name })))
   const apps = {
+    note: q.has('lost') ? '找不到生活文件夹，可能被移动、改名，或硬盘没接上' : null,
     work: some('VS Code', 'Figma', 'Word', '终端', '老工具'),
     groups: [
       { id: 101, name: '社交', apps: some('微信', 'Discord', 'WhatsApp') },
@@ -112,7 +114,7 @@ export function mock(): Backend {
     return `已添加 ${name}`
   }
   const inner: Record<string, Entry[]> = {
-    'D:\\code\\贪吃蛇': [['素材', true, 1], ['main.py', false, 0.02], ['说明.md', false, 2]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\贪吃蛇\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 })),
+    'D:\\code\\Files\\贪吃蛇': [['素材', true, 1], ['main.py', false, 0.02], ['说明.md', false, 2]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\Files\\贪吃蛇\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 })),
   }
   const homework: Record<number, { questions: ReturnType<typeof doc>[]; work: ReturnType<typeof doc>[] }> = {
     1: { questions: [doc('Assignment 2.pdf'), doc('starter code', true)], work: [doc('report.docx'), doc('solution.py')] },
@@ -286,7 +288,14 @@ export function mock(): Backend {
       log('studyDrop', paths, id, role, copy)
       return put('已移入 Lectures 1 项')
     },
-    workspace: async () => ({ entries: q.has('empty') ? [] : entries }),
+    workspace: async () => ({ entries: q.has('empty') ? [] : entries, loose }),
+    workspaceTidy: async () => {
+      log('workspaceTidy')
+      const n = loose.length
+      entries.push(...loose.splice(0))
+      return put(`已移入 Files ${n} 项`)
+    },
+    appsReveal: async (g) => void log('appsReveal', g),
     reveal: async (p) => void log('reveal', p),
     drop: async (paths, folder, copy) => {
       log('drop', paths, folder, copy)

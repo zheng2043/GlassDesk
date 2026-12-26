@@ -34,6 +34,7 @@ export function Settings({ state, onAi, onSem, onSchool }: { state: AppState; on
         )}
         <FolderRow state={state} setting="games_root" label="游戏" />
         <FolderRow state={state} setting="workspace_root" label="工作台" />
+        <FolderRow state={state} setting="life_root" label="生活" />
       </Group>
       {state.sem && <TermSettings key={state.sem.id} title={state.active === null ? '上个学期' : '本学期'} sem={state.sem} />}
       {state.next ? (

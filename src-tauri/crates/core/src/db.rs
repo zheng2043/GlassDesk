@@ -155,13 +155,17 @@ CREATE TABLE work (
   folder TEXT NOT NULL, disk_id TEXT
 );
 ALTER TABLE file_op ADD COLUMN ticked INTEGER REFERENCES file(id);
+", "
+ALTER TABLE app ADD COLUMN file TEXT;
+ALTER TABLE app_group ADD COLUMN folder TEXT;
+ALTER TABLE app_group ADD COLUMN disk_id TEXT;
 "];
 
 /// 有这么多段的数据库都是以前的版本，升级前先留一份
 const BEFORE_SEMS: usize = 10;
 
 const SETTING_KEYS: &[&str] = &[
-    "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
+    "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "life_root", "shelf_life", "shelf_work", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
     "notify_exam", "notify_assignment", "notify_memo", "notify_ready", "ai", "ai_edge", "folded",
     "shortcut.toggle", "shortcut.study", "shortcut.games", "shortcut.claude",
 ];

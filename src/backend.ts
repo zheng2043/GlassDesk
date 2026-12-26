@@ -229,6 +229,8 @@ export interface Apps {
   work: App[]
   /** 生活页的分组 */
   groups: { id: number; name: string; apps: App[] }[]
+  /** 有文件夹对不上时要说的话 */
+  note: string | null
 }
 /** 已经从电脑里删了，或者所在的硬盘没接上 */
 export type Gone = 'deleted' | 'unplugged'
@@ -249,6 +251,8 @@ export interface Undone {
 }
 export interface Workspace {
   entries: Entry[]
+  /** 直接放在工作台文件夹里，不在 Files 和 Apps 里的 */
+  loose: Entry[]
 }
 /** x、y 是网页坐标 */
 export type FileDrag = { type: 'over' | 'drop'; x: number; y: number; paths: string[] } | { type: 'leave' }
@@ -296,9 +300,13 @@ export interface Backend {
   /** 把没用的快捷方式放进回收站，时长留着 */
   gameRemove(id: number): Promise<void>
   reveal(path: string | null): Promise<void>
+  /** 把原来就在工作台文件夹里的移进 Files */
+  workspaceTidy(): Promise<Put>
   drop(paths: string[], folder: string | null, copy: boolean): Promise<Put>
   undoDrop(): Promise<Undone>
   apps(): Promise<Apps>
+  /** 打开生活文件夹，或其中一个分组的 */
+  appsReveal(group: number | null): Promise<void>
   /** Windows 应用列表：[名字, 编号] */
   appsInstalled(): Promise<[string, string][]>
   appIcon(id: number): Promise<string>
@@ -456,6 +464,8 @@ const tauri = (): Backend => ({
   drop: (paths, folder, copy) => invoke('workspace_drop', { paths, folder, copy }),
   undoDrop: () => invoke('undo_drop'),
   apps: () => invoke('apps_list'),
+  appsReveal: (group) => invoke('apps_reveal', { group }),
+  workspaceTidy: () => invoke('workspace_tidy'),
   appsInstalled: () => invoke('apps_installed'),
   appIcon: (id) => invoke('app_icon', { id }),
   appAdd: (paths, group) => invoke('app_add', { paths, group }),

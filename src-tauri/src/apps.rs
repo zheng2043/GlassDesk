@@ -1,6 +1,6 @@
 //! 工作台和生活页上的应用：添加、启动、移除。
 //!
-//! 快捷方式都在 App 自己的文件夹里另存一份，桌面上的那个之后删掉也不影响；程序本身从来不碰。
+//! 快捷方式在生活文件夹和工作台文件夹里另存一份，桌面上的那个之后删掉也不影响；程序本身从来不碰。
 use crate::{dock::Dock, play::{data_url, PATIENCE}, Store};
 use glassdesk_core::{
     apps::{App, From, Group},
@@ -10,6 +10,8 @@ use glassdesk_core::{
     names::safe_name,
     presence::Presence,
     shell,
+    shelves::{free_stem, Places},
+    win32,
 };
 use serde::Serialize;
 use std::{
@@ -30,23 +32,37 @@ pub struct Apps {
     work: Vec<App>,
     /// 生活页的分组
     groups: Vec<Group>,
+    /// 有文件夹对不上时，要告诉用户的话
+    note: Option<String>,
 }
 
-fn link_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("apps"))
+fn places(app: &AppHandle, store: &Store) -> Result<Places, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    Ok(store.db().places(&data))
 }
 
-/// 只删 App 自己存的那份。
-fn drop_link(app: &AppHandle, link: &str) {
-    if let Ok(dir) = link_dir(app) {
-        let _ = fs::remove_file(dir.join(link));
-    }
-}
-
+/// 打开页面和每次改动后调用：先让面板和文件夹对上，再给出名单。
 #[tauri::command(async)]
-pub fn apps_list(store: State<'_, Store>) -> Result<Apps, String> {
+pub fn apps_list(app: AppHandle, store: State<'_, Store>) -> Result<Apps, String> {
+    let places = places(&app, &store)?;
     let db = store.db();
-    Ok(Apps { work: db.apps(None)?, groups: db.app_groups()? })
+    // 对不上时名单照样给，只是说一声
+    let note = db.sync_shelves(&places, &shell::link_to_listed).err().or_else(|| {
+        let lost = [(&places.life, "生活"), (&places.work, "工作台")].into_iter().find(|(p, _)| p.is_none());
+        lost.map(|(_, name)| format!("找不到{name}文件夹，可能被移动、改名，或硬盘没接上"))
+    });
+    Ok(Apps { work: db.apps(None)?, groups: db.app_groups()?, note })
+}
+
+/// 在资源管理器里打开生活文件夹，或其中一个分组。
+#[tauri::command(async)]
+pub fn apps_reveal(app: AppHandle, store: State<'_, Store>, group: Option<i64>) -> Result<(), String> {
+    let places = places(&app, &store)?;
+    let dir = match group {
+        Some(_) => store.db().shelf(&places, group)?,
+        None => places.life.ok_or("找不到生活文件夹，可能被移动或改名了")?,
+    };
+    win32::reveal(&dir).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -63,8 +79,11 @@ pub fn app_icon(app: AppHandle, store: State<'_, Store>, icons: State<'_, Icons>
     let entry = store.db().app(id)?;
     let picture = match (&entry.listed, &entry.link) {
         (Some(listed), _) => shell::listed_icon(listed),
-        (_, Some(link)) => shell::icon(&link_dir(&app)?.join(link), None),
-        _ => None,
+        _ => {
+            let places = places(&app, &store)?;
+            let file = store.db().app_file(&places, &entry)?;
+            shell::icon(&file, None)
+        }
     };
     let url = data_url(picture.ok_or("没有图标")?)?;
     cache().insert(id, url.clone());
@@ -76,27 +95,24 @@ enum Added {
     Already,
 }
 
-/// 存一份自己的快捷方式。`n` 用来错开同一批里的文件名。
-fn add(app: &AppHandle, store: &Store, path: &Path, n: usize, group: Option<i64>) -> Result<Added, String> {
+/// 在分组的文件夹里存一份快捷方式。
+fn add(app: &AppHandle, store: &Store, path: &Path, group: Option<i64>) -> Result<Added, String> {
     let name = games::title(path);
     if store.db().has_app(group, &name)? {
         return Ok(Added::Already);
     }
-    let dir = link_dir(app)?;
-    let link = shell::keep_link(path, &dir, &format!("{}-{n}", chrono::Local::now().timestamp_millis())).map_err(|e| e.to_string())?;
-    if store.db().add_app(group, &name, From::Link(&link)).inspect_err(|_| drop_link(app, &link))? {
-        return Ok(Added::New);
-    }
-    drop_link(app, &link);
-    Ok(Added::Already)
+    let places = places(app, store)?;
+    let dir = store.db().shelf(&places, group)?;
+    let file = shell::keep_link(path, &dir, &free_stem(&dir, &name)).map_err(|e| e.to_string())?;
+    store.db().add_app(group, &name, From::File(&file)).map(|_| Added::New)
 }
 
 /// 从桌面或文件夹拖来的，或者选的程序。原来的一律不动。
 #[tauri::command(async)]
 pub fn app_add(app: AppHandle, store: State<'_, Store>, paths: Vec<PathBuf>, group: Option<i64>) -> Result<String, String> {
     let (mut new, mut same, mut failed) = (vec![], 0, vec![]);
-    for (n, p) in paths.iter().enumerate() {
-        match add(&app, &store, p, n, group) {
+    for p in &paths {
+        match add(&app, &store, p, group) {
             Ok(Added::New) => new.push(games::title(p)),
             Ok(Added::Already) => same += 1,
             Err(e) => failed.push(format!("没加进去 {}：{e}", p.file_name().unwrap_or_default().to_string_lossy())),
@@ -137,10 +153,12 @@ pub fn out_dir(app: &AppHandle, name: &str, make: impl Fn(&Path, &str) -> io::Re
 #[tauri::command(async)]
 pub fn app_drag(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Dock>>, id: i64) -> Result<(), String> {
     let entry = store.db().app(id)?;
-    let own = link_dir(&app)?;
-    let link = out_dir(&app, &entry.name, |dir, name| match (&entry.listed, &entry.link) {
+    let places = places(&app, &store)?;
+    let file = store.db().app_file(&places, &entry);
+    let link = out_dir(&app, &entry.name, |dir, name| match (&entry.listed, &file) {
         (Some(listed), _) => shell::link_to_listed(listed, dir, name),
-        (_, link) => shell::keep_link(&own.join(link.as_deref().unwrap_or_default()), dir, name),
+        (_, Ok(file)) => shell::keep_link(file, dir, name),
+        (_, Err(e)) => Err(io::Error::other(e.clone())),
     })?;
     dock.drag_out(link, Kind::Shortcut)
 }
@@ -148,36 +166,38 @@ pub fn app_drag(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Doc
 /// 哪些应用不在了，和有没有还没等到结果的。
 #[tauri::command(async)]
 pub fn apps_gone(app: AppHandle, store: State<'_, Store>) -> Result<(Vec<(i64, Presence)>, bool), String> {
-    let own = link_dir(&app)?;
-    let all = {
+    let places = places(&app, &store)?;
+    let items = {
         let db = store.db();
         let groups = db.app_groups()?.into_iter().flat_map(|g| g.apps);
-        db.apps(None)?.into_iter().chain(groups).collect::<Vec<_>>()
+        let all = db.apps(None)?.into_iter().chain(groups).filter_map(|a| {
+            let item = match &a.listed {
+                Some(id) => Item::Listed(id.clone(), a.target.clone().map(PathBuf::from)),
+                None => Item::File(db.app_file(&places, &a).ok()?),
+            };
+            Some((a.id, item))
+        });
+        all.collect()
     };
-    let items = all.into_iter().filter_map(|a| {
-        let item = match (a.listed, a.link) {
-            (Some(id), _) => Item::Listed(id, a.target.map(PathBuf::from)),
-            (_, link) => Item::File(own.join(link?)),
-        };
-        Some((a.id, item))
-    });
-    Ok(gone::find(items.collect(), PATIENCE))
+    Ok(gone::find(items, PATIENCE))
 }
 
 #[tauri::command(async)]
 pub fn app_remove(app: AppHandle, store: State<'_, Store>, id: i64) -> Result<(), String> {
-    if let Some(link) = store.db().remove_app(id)? {
-        drop_link(&app, &link);
-    }
-    Ok(())
+    let places = places(&app, &store)?;
+    store.db().remove_app(&places, id)
 }
 
 #[tauri::command(async)]
 pub fn app_start(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Dock>>, id: i64) -> Result<(), String> {
     let entry = store.db().app(id)?;
-    match (&entry.listed, &entry.link) {
-        (Some(listed), _) => shell::launch_listed(listed),
-        (_, link) => shell::launch(&link_dir(&app)?.join(link.as_deref().unwrap_or_default())).map(|_| ()),
+    match &entry.listed {
+        Some(listed) => shell::launch_listed(listed),
+        None => {
+            let places = places(&app, &store)?;
+            let file = store.db().app_file(&places, &entry)?;
+            shell::launch(&file).map(|_| ())
+        }
     }
     .map_err(|e| format!("打不开 {}：{e}", entry.name))?;
     dock.step_aside();
@@ -185,14 +205,12 @@ pub fn app_start(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Do
 }
 
 #[tauri::command(async)]
-pub fn app_group_save(store: State<'_, Store>, id: Option<i64>, name: String) -> Result<(), String> {
-    store.db().save_app_group(id, &name)
+pub fn app_group_save(app: AppHandle, store: State<'_, Store>, id: Option<i64>, name: String) -> Result<(), String> {
+    let places = places(&app, &store)?;
+    store.db().save_shelf(&places, id, &name)
 }
 
 #[tauri::command(async)]
-pub fn app_group_remove(app: AppHandle, store: State<'_, Store>, id: i64) -> Result<(), String> {
-    for link in store.db().remove_app_group(id)? {
-        drop_link(&app, &link);
-    }
-    Ok(())
+pub fn app_group_remove(store: State<'_, Store>, id: i64) -> Result<(), String> {
+    store.db().remove_app_group(id)
 }
