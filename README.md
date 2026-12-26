@@ -17,7 +17,7 @@
 
 ## 下载和安装
 
-1. 打开这个仓库页面右边的 **Releases**，下载最新版的 `GlassDesk.exe`。https://github.com/zheng2043/GlassDesk/releases/tag/v0.14.0
+1. 打开[下载页面](https://github.com/zheng2043/GlassDesk/releases/tag/v0.14.0)，在 **Assets** 下面点 [`GlassDesk.exe`](https://github.com/zheng2043/GlassDesk/releases/tag/v0.14.0) 下载。
 2. 把它放到一个固定的位置，比如 `文档\GlassDesk`，然后双击。不用安装，也不用解压。
 3. 第一次打开时，选一下放课程的文件夹和学期日期，也可以先跳过。
 
