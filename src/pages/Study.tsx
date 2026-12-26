@@ -1,22 +1,76 @@
 import { Fragment, useEffect, useState } from 'react'
-import { backend, type AppState, type Course, type Item, type Practice, type Role } from '../backend'
+import { backend, type AppState, type Course, type Item, type Practice, type Role, type Sem } from '../backend'
 import { DropBar, dragSource, useFileDrop } from '../drop'
-import { Back, File, Folder, Note, Plus } from '../icons'
+import { Back, Calendar, File, Folder, Note, Plus } from '../icons'
+import { activeSem } from '../school'
 import { bare, offsetLabel, readyAfter, taskName } from '../todo'
 import { fail, refresh, useStudy } from '../useStudy'
+import type { Phase } from '../week'
 import { FolderButton } from './FolderButton'
+import { HolidayStudy, SemPicker } from './Holiday'
 import { NoteView } from './NoteView'
 
 const ROLES: Record<Role, string> = { chapter: '课件', tutorial: 'Tutorial', lab: 'Lab', assignment: '作业', note: '笔记', extra: '其他资料' }
 const SECTIONS: Role[] = ['chapter', 'tutorial', 'lab', 'assignment']
 
+interface Props {
+  state: AppState
+  open: boolean
+  phase: Phase
+  onAdd: () => void
+  onExams: () => void
+  onSchool: () => void
+}
+
 /** 换到别的页再回来时，仍停在同一门课 */
 let lastCourse: number | null = null
 let lastNote: number | null = null
+/** 正在翻看的旧学期，换到别的页再回来时还在 */
+let lastView: Sem | null = null
 
-export function Study({ state, open }: { state: AppState; open: boolean }) {
-  const root = state.settings.study_root
-  const { data, error, load, attempt } = useStudy(root, open)
+export function Study({ state, open, phase, onAdd, onExams, onSchool }: Props) {
+  const [view, setView] = useState(lastView)
+  const [picking, setPicking] = useState(false)
+  const show = (s: Sem | null) => {
+    lastView = s?.id === state.active ? null : s
+    lastCourse = lastNote = null
+    setPicking(false)
+    setView(lastView)
+  }
+  if (picking) return <SemPicker onPick={show} onBack={() => setPicking(false)} />
+  if (!view && state.active === null) return <HolidayStudy state={state} phase={phase} onView={show} onAdd={onAdd} onExams={onExams} />
+  return (
+    <div className="grid h-full content-start gap-3.5" style={{ gridTemplateRows: view || (state.fit && !state.school) ? 'auto 1fr' : '1fr' }}>
+      {view ? (
+        <div className="viewing">
+          <span className="line">正在看 {view.label}</span>
+          <button className="chip small" onClick={() => setPicking(true)}>换学期</button>
+          <button className="chip small" onClick={() => show(null)}>{state.active === null ? '收起' : '回到现在'}</button>
+        </div>
+      ) : (
+        state.fit && !state.school && !state.settings.school_asked && <Fit fit={state.fit} onOpen={onSchool} />
+      )}
+      <Courses key={view?.id ?? 'now'} state={state} open={open} view={view} onOlder={state.sem || state.next ? () => setPicking(true) : undefined} />
+    </div>
+  )
+}
+
+/** 从旧版本更新上来：现在的文件夹看着就在学校文件夹里，问要不要按学年管理 */
+function Fit({ fit, onOpen }: { fit: NonNullable<AppState['fit']>; onOpen: () => void }) {
+  return (
+    <div className="group ask">
+      <p>你的课件在 <b>Year {fit.year} · sem{fit.num}</b>，要按学年管理吗？以后每个新学期会自己换文件夹，现在的已读和笔记都留着。</p>
+      <div>
+        <button className="chip !px-3" onClick={() => void backend.set('school_asked', '1')}>以后再说</button>
+        <button className="chip yes !px-3" onClick={onOpen}>看看</button>
+      </div>
+    </div>
+  )
+}
+
+function Courses({ state, open, view, onOlder }: { state: AppState; open: boolean; view: Sem | null; onOlder?: () => void }) {
+  const root = (view ?? activeSem(state))?.folder
+  const { data, error, load, attempt } = useStudy(root, open, view?.id)
   const [ready, setReady] = useState('')
   const [creating, setCreating] = useState(false)
   const [selected, setSelected] = useState(lastCourse)
@@ -109,11 +163,20 @@ export function Study({ state, open }: { state: AppState; open: boolean }) {
           {data.courses.map((c) => (
             <Card key={c.id} course={c} hover={hoverCourse === String(c.id)} onOpen={() => select(c.id)} />
           ))}
-          <button className="course course-new" onClick={() => setCreating(true)}>
-            <Plus width={18} height={18} />
-            新建课程
-          </button>
+          {!view && (
+            <button className="course course-new" onClick={() => setCreating(true)}>
+              <Plus width={18} height={18} />
+              新建课程
+            </button>
+          )}
         </div>
+      )}
+      {!course && view && !data.courses.length && <p className="empty">这个学期的文件夹里没有课程</p>}
+      {!course && !view && onOlder && (
+        <button className="chip small justify-self-center" onClick={onOlder}>
+          <Calendar width={14} height={14} />
+          看以前的学期
+        </button>
       )}
       {ready && !hover && !message && <p className="bar" role="status"><span>可以做 {ready} 了，已放进待办</span></p>}
       <DropBar drop={drop} to={to} />

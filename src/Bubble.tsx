@@ -11,7 +11,8 @@ const MIRROR = 'M280 14H44A22 22 0 0 0 22 36V54L12 64L22 74V92A22 22 0 0 0 44 11
 
 /** 切回桌面时从挂件旁边冒出来的提醒，过几秒自己消失，不抢键盘焦点。 */
 export function Bubble() {
-  const state = useAppState()
+  const [shown] = useState(() => new Date())
+  const state = useAppState(shown)
   const [data, setData] = useState<Data | null>(null)
   const [hover, setHover] = useState(false)
   const [leaving, setLeaving] = useState(false)

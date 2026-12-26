@@ -90,6 +90,9 @@ button { cursor: default; }
   .weeks [data-cell='now'], .weeks [data-cell='break-now'] { background: var(--accent); box-shadow: 0 0 8px color-mix(in oklab, var(--accent) 60%, transparent); }
   .weeks [data-cell='break'] { background: none; box-shadow: inset 0 0 0 1px var(--faint); }
 
+  /* 复习周和考试周跟前面隔开一点 */
+  .weeks i:not([data-part='review']) + [data-part='review'], .weeks i:not([data-part='exam']) + [data-part='exam'] { margin-left: 4px; }
+
   /* 玻璃按钮，所有按钮都用这一套。光从左上打过来：左上的边是高光，沿着边淡掉，右下的边落在阴影里，看得出厚度；
      中间一直透出后面的颜色。圆的用 .round，其余的只差大小 */
   .round, .chip, .primary, .secondary, .folder, .keycap, select {
@@ -213,7 +216,7 @@ button { cursor: default; }
   .strip-empty:hover { color: var(--ink); }
   .strip-list { position: relative; display: block; transition: transform 0.42s cubic-bezier(0.25, 1.15, 0.4, 1); }
   .strip-list[data-still] { transition: none; }
-  .strip-row { display: flex; align-items: center; gap: 9px; height: 38px; padding: 0 26px 0 15px; }
+  .strip-row { display: flex; align-items: center; gap: 9px; height: var(--row); padding: 0 26px 0 15px; }
   .strip-row b { font-weight: 700; }
   .strip-course { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .strip-left { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -366,6 +369,33 @@ button { cursor: default; }
   .picker-list .row:disabled { color: var(--dim); }
   .exam b { flex: none; width: 66px; padding: 2px 0; border-radius: 9px; font-size: 12px; text-align: center; --spread: 22px; }
   .task-left, .exam-left { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* ---------- 学期和假期 ---------- */
+  .stepper { display: inline-flex; align-items: center; gap: 6px; }
+  .stepper input:not([type]) { width: 34px; height: 28px; padding: 0; text-align: center; font-weight: 600; }
+  .stepper .dim { font-size: 13px; }
+  .span > span:first-child { width: 44px; }
+  .span { gap: 6px; }
+  .span input { flex: 1; width: 0; min-width: 0; padding: 0 7px; }
+  .year-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 18px; }
+  .plan { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding: 11px 14px; border-radius: 16px; font-size: 12.5px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+  .plan div { display: flex; justify-content: space-between; gap: 8px; }
+  .plan dt { color: var(--dim); }
+  .plan dd { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .new-folders { display: grid; gap: 3px; padding: 10px 14px; font-size: 12.5px; }
+  .new-folders span { color: var(--dim); line-height: 1.65; }
+  .steps { display: flex; gap: 5px; }
+  .steps i { width: 18px; height: 4px; border-radius: 2px; background: var(--faint); }
+  .steps [data-on] { background: var(--accent); }
+  .new-sem { flex: none; }
+  .holiday { display: grid; justify-items: center; align-content: center; gap: 14px; min-height: 100%; padding: 20px 26px 34px; text-align: center; }
+  .holiday h3 { font-size: 20px; font-weight: 650; }
+  .holiday p { font-size: 13.5px; color: var(--dim); }
+  .empty { display: grid; place-items: center; min-height: 60%; padding: 0 30px; text-align: center; color: var(--dim); }
+  .viewing { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 5px 7px 5px 14px; border-radius: 20px; font-weight: 600; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+  .viewing .line { flex: 1; }
+  .twisty svg { transition: transform 0.2s; }
+  .twisty[aria-expanded='false'] svg { transform: rotate(-90deg); }
 
   /* ---------- 学习 ---------- */
   .courses { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

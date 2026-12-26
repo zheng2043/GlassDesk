@@ -1,9 +1,12 @@
 //! 把考试和作业的提醒交给 Windows，并补上关机时错过的。
-use crate::Store;
+use crate::{dock::Dock, Store};
 use glassdesk_core::{notify, toast};
 use std::{
     path::Path,
-    sync::mpsc::{channel, RecvTimeoutError, Sender},
+    sync::{
+        mpsc::{channel, RecvTimeoutError, Sender},
+        Arc,
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
@@ -30,16 +33,25 @@ impl Notices {
             }
             // 第一次有这个功能时，以前的提醒都不补
             let first = app.state::<Store>().db().get("notify_ready").is_none();
-            sync(&app, first, true);
+            let mut at = sync(&app, first, true);
             let _ = app.state::<Store>().db().set("notify_ready", "1");
             loop {
                 match receive.recv_timeout(Duration::from_secs(30)) {
                     Ok(()) => {
                         // 连着改几处时只排一次
                         while receive.recv_timeout(Duration::from_millis(300)).is_ok() {}
-                        sync(&app, true, true);
+                        at = sync(&app, true, true);
                     }
-                    Err(RecvTimeoutError::Timeout) => sync(&app, false, false),
+                    Err(RecvTimeoutError::Timeout) => {
+                        // 学期刚好在这时开始或结束：重新排一遍，界面也跟着换
+                        let now = sync(&app, false, false);
+                        if now != at {
+                            at = sync(&app, false, true);
+                            if let Some(dock) = app.try_state::<Arc<Dock>>() {
+                                dock.notify();
+                            }
+                        }
+                    }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
@@ -53,22 +65,30 @@ impl Notices {
     }
 }
 
+/// 现在的学期，和学习、待办、作业用的那个。
+type At = Option<(i64, Option<i64>)>;
+
 /// `quiet`：已经过去的提醒不补，因为是刚刚才录入的。`again`：重新交给 Windows 一遍。
-fn sync(app: &AppHandle, quiet: bool, again: bool) {
+fn sync(app: &AppHandle, quiet: bool, again: bool) -> At {
     let now = chrono::Local::now().naive_local();
     let read = || {
         let store = app.state::<Store>();
         let db = store.db();
         let rule = |key: &str, default: &str| db.get(key).unwrap_or(default.into());
+        let place = db.place(now)?;
+        let assignments = place.active.map(|id| db.assignments(id)).transpose()?.unwrap_or_default();
         let plan = notify::plan(
-            &db.exams()?,
-            &db.assignments()?,
-            &rule("notify_exam", notify::EXAM_STAGES),
-            &rule("notify_assignment", notify::ASSIGNMENT_STAGES),
+            &db.exams(place.exams_in())?,
+            &assignments,
+            [
+                &rule("notify_exam", notify::EXAM_STAGES),
+                &rule("notify_assignment", notify::ASSIGNMENT_STAGES),
+            ],
+            place.active().and_then(|s| s.ends_at),
         );
-        Ok::<_, String>((plan, db.notified()?))
+        Ok::<_, String>((plan, db.notified()?, (place.sem.id, place.active)))
     };
-    let Ok((plan, done)) = read() else { return };
+    let Ok((plan, done, at)) = read() else { return None };
     if !quiet {
         for r in notify::missed(&plan, &done, now) {
             if !toast::in_center(&r.tag) {
@@ -86,6 +106,7 @@ fn sync(app: &AppHandle, quiet: bool, again: bool) {
             eprintln!("通知没能排好：{}", e.message());
         }
     }
+    Some(at)
 }
 
 /// 在 Windows 设置里被关掉时返回真。

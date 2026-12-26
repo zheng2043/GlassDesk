@@ -1,16 +1,29 @@
-import type { AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
+import { datesOf } from './dates'
+import type { Plan, Sem, SchoolYear, AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
 
 export function mock(): Backend {
   const q = new URLSearchParams(location.search)
+  /** 学期的各种时候：holiday、over、waiting（已添加下学期）、review、exam；fit 是从旧版本更新上来 */
+  const when = q.get('term') ?? ''
+  const starts: Record<string, string> = { holiday: '2026-08-17', waiting: '2026-08-17', over: '2026-07-20', review: '2026-09-07', exam: '2026-08-31' }
+  const plan = (start: string, more: Partial<Plan> = {}): Plan => ({ start_date: start, weeks: 14, review: 1, exam: 2, end_date: null, teach_to: null, review_from: null, review_to: null, exam_from: null, exam_to: null, breaks: [], holiday_weeks: 4, holiday_from: null, holiday_to: null, ...more })
+  const semOf = (id: number, year: number | null, num: number | null, folder: string | null, p: Plan | null): Sem => {
+    const dates = p && datesOf(p)
+    return { id, year, num, label: year ? `Year ${year} · sem${num}` : (folder?.split('\\').pop() ?? '本学期'), folder, plan: p, dates, ends_at: dates && `${new Date(Date.parse(dates.exam?.[1] ?? dates.teach_end) + 86_400_000).toISOString().slice(0, 10)}T00:00:00` }
+  }
+  const recess = [{ label: 'Recess Week', start_date: '2027-01-04', end_date: '2027-01-10', counts_as_week: false }]
+  const sems: Sem[] = [
+    semOf(1, q.has('plain') || q.has('fit') ? null : 2, q.has('plain') || q.has('fit') ? null : 1, q.has('nostudy') ? null : q.has('plain') ? 'D:\\课程' : 'D:\\XMU\\Year 2\\sem1', q.has('fit') ? plan('2026-11-16', { weeks: null, end_date: '2027-03-12', breaks: recess, review: 0, exam: 0, holiday_weeks: null }) : plan(starts[when] ?? '2026-11-16', starts[when] ? {} : { breaks: recess })),
+    semOf(2, 2, 2, 'D:\\XMU\\Year 2\\sem2', plan('2027-01-11')),
+  ]
+  const older = [semOf(12, 1, 2, 'D:\\XMU\\Year 1\\sem2', null), semOf(11, 1, 1, 'D:\\XMU\\Year 1\\sem1', null)]
   const state: AppState = {
     settings: q.has('new') ? {} : { onboarded: '1', edge: q.get('edge') ?? 'right', theme: q.get('theme') ?? 'auto' },
-    term: q.has('new')
-      ? null
-      : {
-          start_date: '2026-11-16',
-          end_date: '2027-03-12',
-          breaks: [{ label: 'Recess Week', start_date: '2027-01-04', end_date: '2027-01-10', counts_as_week: false }],
-        },
+    sem: q.has('new') ? { id: 1, year: null, num: null, label: '本学期', folder: null, plan: null, dates: null, ends_at: null } : sems[when === 'next' ? 1 : 0],
+    next: when === 'waiting' ? sems[1] : null,
+    active: when === 'holiday' || when === 'over' ? null : when === 'waiting' ? 2 : 1,
+    school: q.has('plain') || q.has('fit') || q.has('new') ? null : { root: 'D:\\XMU', sems: q.has('last') ? [2, 1] : [2, 2, 2, 2] },
+    fit: q.has('fit') ? { root: 'D:\\XMU', year: 2, num: 1 } : null,
     shortcuts: [
       { id: 'toggle', keys: 'Ctrl+Alt+Space', ok: true },
       { id: 'study', keys: 'Ctrl+Alt+S', ok: true },
@@ -37,11 +50,13 @@ export function mock(): Backend {
           { id: 6, course: '操作系统', name: 'Project', due_date: null, due_time: null, kind: 'group', note: '', submitted: false },
         ],
     courses: q.has('new') ? [] : ['数据结构', '概率论', '操作系统', '线性代数'],
-    version: '0.15.2',
+    version: '0.16.0',
   }
+  if (when === 'holiday' || when === 'over' || when === 'waiting') state.exams = state.assignments = []
+  const found: SchoolYear[] = [{ n: 1, name: 'Year 1', sems: [{ n: 1, name: 'sem1' }, { n: 2, name: 'sem2' }] }, { n: 2, name: 'Year 2', sems: [{ n: 1, name: 'sem1' }] }]
   if (!q.has('new') && !q.has('nows')) state.settings.workspace_root = 'D:\\code'
   const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))
-  if (!q.has('new') && !q.has('nostudy')) state.settings.study_root = 'D:\\课程\\Year 2'
+  const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
   let nextId = 1
   const item = (course: string, folder: string, name: string, role: Role, read = false, dir = false): Item => ({
     id: ['chapter', 'tutorial', 'lab', 'note'].includes(role) ? nextId++ : null, name, path: ['D:', course, folder, name].filter(Boolean).join('\\'), role, folder, dir, read, link: null, note_of: [], typed: false, preview: null,
@@ -92,7 +107,6 @@ export function mock(): Backend {
   const inner: Record<string, Entry[]> = {
     'D:\\code\\贪吃蛇': [['素材', true, 1], ['main.py', false, 0.02], ['说明.md', false, 2]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\贪吃蛇\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 })),
   }
-  const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
   const homework: Record<number, { questions: ReturnType<typeof doc>[]; work: ReturnType<typeof doc>[] }> = {
     1: { questions: [doc('Assignment 2.pdf'), doc('starter code', true)], work: [doc('report.docx'), doc('solution.py')] },
   }
@@ -147,10 +161,42 @@ export function mock(): Backend {
       state.settings[k] = v
       change()
     },
-    saveTerm: async (t) => {
-      log('term', t)
-      if (t && t.end_date <= t.start_date) throw '学期结束日期要晚于开始日期'
-      state.term = t
+    semDates: async (p) => datesOf(p),
+    semSave: async (id, p) => {
+      log('semSave', id, p)
+      for (const x of [state.sem, state.next]) if (x?.id === id) Object.assign(x, semOf(id, x.year, x.num, x.folder, p))
+      change()
+    },
+    semAdd: async (at, p) => {
+      log('semAdd', at, p)
+      state.next = 'year' in at ? semOf(2, at.year, at.num, `D:\\XMU\\Year ${at.year}\\sem${at.num}`, p) : semOf(2, null, null, at.folder, p)
+      state.active = 2
+      change()
+    },
+    semCancel: async () => {
+      log('semCancel')
+      state.next = null
+      state.active = when ? null : 1
+      change()
+    },
+    semList: async () => [...(state.next ? [state.next] : []), state.sem!, ...older],
+    schoolScan: async (root) => (log('schoolScan', root), root.includes('XMU') ? found : []),
+    schoolMissing: async (root, counts) =>
+      counts.flatMap((n, y) => {
+        const year = root.includes('XMU') ? found.find((f) => f.n === y + 1) : undefined
+        const need = Array.from({ length: n }, (_, i) => i + 1).filter((k) => !year?.sems.some((x) => x.n === k))
+        return [...(year ? [] : [`Year ${y + 1}`]), ...need.map((k) => `Year ${y + 1}/sem${k}`)]
+      }),
+    schoolSave: async (root, counts, year, num) => {
+      log('schoolSave', root, counts, year, num)
+      state.school = { root, sems: counts }
+      Object.assign(state.sem!, semOf(state.sem!.id, year, num, `${root}\\Year ${year}\\sem${num}`, state.sem!.plan))
+      state.fit = null
+      change()
+    },
+    setStudyRoot: async (path) => {
+      log('setStudyRoot', path)
+      Object.assign(state.sem!, { folder: path, label: path.split('\\').pop() })
       change()
     },
     saveExam: async (e) => {
@@ -178,7 +224,10 @@ export function mock(): Backend {
     press: (section) => log('press', section),
     bubble: async () => ({ exam: state.exams[Number(q.get('exam') ?? 1)], edge: q.get('edge') === 'left' ? 'left' : 'right', backdrop: backdrop() }),
     bubbleDone: (open) => log('bubbleDone', open),
-    study: async () => structuredClone(study),
+    study: async (sem) => {
+      if (sem) log('study', sem)
+      return structuredClone(sem && sem > 10 ? { courses: study.courses.slice(2, 3) } : study)
+    },
     studyOpen: async (p) => void log('studyOpen', p),
     studyReveal: async (p) => void log('studyReveal', p),
     studyRead: async (id, on) => {
@@ -308,6 +357,7 @@ export function mock(): Backend {
       for (const p of paths) addNote(id, p.split('\\').pop()!, false)
       return put(`已移入 笔记 ${paths.length} 项`)
     },
+    studyFolder: async (path) => (log('studyFolder', path), path.endsWith('src') ? [doc('list.h')] : [doc('linked-list\\src', true), doc('main.py'), doc('README.md')].map((e) => ({ ...e, name: e.name.split('\\').pop()! }))),
     homework: async (id) => structuredClone(homework[id] ?? { questions: [], work: [] }),
     homeworkReveal: async (id) => void log('homeworkReveal', id),
     homeworkDrop: async (paths, id, area, copy) => {
@@ -388,7 +438,7 @@ export function mock(): Backend {
       state.autostart = on
       change()
     },
-    pickFolder: async () => 'D:\\课程\\Year 1',
+    pickFolder: async (title) => (title.includes('学校') ? 'D:\\XMU' : 'D:\\课程\\Year 1'),
     openPanel: (f) => log('open', f),
     closePanel: () => log('close'),
     hold: (on) => log('hold', on),

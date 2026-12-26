@@ -2,14 +2,14 @@ import { useEffect, type PointerEvent } from 'react'
 import { mostUrgent, timeLeft, urgency } from './assignments'
 import { backend, useAppState, useNow, type Assignment } from './backend'
 import { daysLeft, isOver } from './exams'
-import { headline, pillText, termStatus } from './week'
+import { headline, phaseOf, pillText } from './week'
 
 const dueLabel = (a: Assignment, now: Date) => `${a.course} ${a.name || '作业'}，${timeLeft(a, now)}`
 
 export function Pill() {
-  const state = useAppState()
   const now = useNow()
-  const status = termStatus(now, state?.term ?? null)
+  const state = useAppState(now)
+  const status = phaseOf(now, state?.sem ?? null, state?.next ?? null).phase
   const { label, value } = pillText(status, now)
   const edge = state?.settings.edge === 'left' ? 'left' : 'right'
   // 一周内最近的一场考试

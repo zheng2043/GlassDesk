@@ -509,8 +509,12 @@ impl Dock {
         if !just_back || self.setting("bubble").as_deref() == Some("off") {
             return;
         }
-        let exams = self.app.state::<Store>().db().exams().unwrap_or_default();
         let now = chrono::Local::now().naive_local();
+        let exams = {
+            let store = self.app.state::<Store>();
+            let db = store.db();
+            db.place(now).and_then(|p| db.exams(p.exams_in())).unwrap_or_default()
+        };
         let last = self.lock().last_bubble;
         let Some(exam) = remind::pick(&exams, now, last) else { return };
         self.lock().bubble = Some((exam.clone(), Instant::now()));

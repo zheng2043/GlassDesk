@@ -82,10 +82,10 @@ export function useFileDrop<T>(options: Options<T>): FileDrop<T> {
     await now.current.reload()
   }, [])
 
-  const busy = useRef(false)
+  const undoing = useRef(false)
   const undo = useCallback(async () => {
-    if (busy.current) return
-    busy.current = true
+    if (undoing.current) return
+    undoing.current = true
     setTurning(true)
     const work = backend.undoDrop().catch((e) => ({ back: 0, binned: 0, failed: [String(e)], again: true }))
     // 等箭头转完一圈再说结果
@@ -93,7 +93,7 @@ export function useFileDrop<T>(options: Options<T>): FileDrop<T> {
     // 还能再试的，再给 10 秒
     setMessage({ ...undone(result), undo: result.again, at: Date.now() })
     setTurning(false)
-    busy.current = false
+    undoing.current = false
     await now.current.reload()
   }, [])
 

@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { useEffect, useState } from 'react'
+import { phaseOf } from './week'
 
 export interface Break {
   label: string
@@ -11,10 +12,59 @@ export interface Break {
   end_date: string
   counts_as_week: boolean
 }
-export interface Term {
+/** 一个学期怎么排。上课周不包括复习周和考试周 */
+export interface Plan {
   start_date: string
-  end_date: string
+  /** 从旧版本带过来、还没确认过周数的学期为空，这时用 end_date */
+  weeks: number | null
+  review: number
+  exam: number
+  end_date: string | null
+  /** 不填周数，直接填日期：有 teach_to 就按日期算，上课从 start_date 开始 */
+  teach_to: string | null
+  review_from: string | null
+  review_to: string | null
+  exam_from: string | null
+  exam_to: string | null
   breaks: Break[]
+  /** 假期填周数，或者填开始和结束日期 */
+  holiday_weeks: number | null
+  holiday_from: string | null
+  holiday_to: string | null
+}
+/** 按上面的安排算出来的日期，每一段都包括头尾两天 */
+export interface Dates {
+  start: string
+  teach_end: string
+  review: [string, string] | null
+  exam: [string, string] | null
+  /** 不知道哪天结束时，后一个为空 */
+  holiday: [string, string | null]
+  weeks: { monday: string; kind: 'teach' | 'review' | 'exam' | 'break'; n: number; label: string }[]
+}
+export interface Sem {
+  id: number
+  /** 按学年管理时才有 */
+  year: number | null
+  num: number | null
+  /** 如 Year 2 · sem1 */
+  label: string
+  folder: string | null
+  plan: Plan | null
+  dates: Dates | null
+  /** 考完试或考试周过完的那一刻，本地时间 */
+  ends_at: string | null
+}
+/** 学校文件夹里现有的学年和学期，名字是文件夹原来的名字 */
+export interface SchoolYear {
+  n: number
+  name: string
+  sems: { n: number; name: string }[]
+}
+export interface School {
+  root: string
+  /** 每年有几个学期，长度就是读几年 */
+  sems: number[]
 }
 export interface Shortcut {
   id: 'toggle' | 'study' | 'games' | 'claude'
@@ -104,7 +154,15 @@ export interface Study {
 }
 export interface AppState {
   settings: Record<string, string>
-  term: Term | null
+  /** 现在的学期；假期里是刚结束的那个 */
+  sem: Sem | null
+  /** 已经添加、还没开学的 */
+  next: Sem | null
+  /** 学习、待办和作业用的是哪个学期，假期里为空 */
+  active: number | null
+  school: School | null
+  /** 现在的学习文件夹看起来在一个学校文件夹里，可以改成按学年管理 */
+  fit: { root: string; year: number; num: number } | null
   exams: Exam[]
   assignments: Assignment[]
   courses: string[]
@@ -189,7 +247,21 @@ export interface Backend {
   view: 'pill' | 'panel' | 'bubble'
   state(): Promise<AppState>
   set(key: string, value: string): Promise<void>
-  saveTerm(term: Term | null): Promise<void>
+  /** 不知道的日期不合理时会说明原因 */
+  semDates(plan: Plan): Promise<Dates>
+  semSave(id: number, plan: Plan | null): Promise<void>
+  /** 按学年管理时给第几年第几个学期，否则给文件夹 */
+  semAdd(at: { year: number; num: number } | { folder: string }, plan: Plan): Promise<void>
+  /** 去掉已经添加、还没开学的 */
+  semCancel(): Promise<void>
+  /** 能查看课程的学期，新的在前 */
+  semList(): Promise<Sem[]>
+  schoolScan(root: string): Promise<SchoolYear[]>
+  /** 会新建哪些文件夹 */
+  schoolMissing(root: string, sems: number[]): Promise<string[]>
+  schoolSave(root: string, sems: number[], year: number, num: number): Promise<void>
+  /** 不再按学年管理，继续用一个普通文件夹 */
+  setStudyRoot(path: string): Promise<void>
   saveExam(exam: Exam): Promise<void>
   deleteExam(id: number): Promise<void>
   saveAssignment(a: Assignment): Promise<void>
@@ -227,7 +299,8 @@ export interface Backend {
   /** id 为 null 时新建 */
   groupSave(id: number | null, name: string): Promise<void>
   groupRemove(id: number): Promise<void>
-  study(): Promise<Study>
+  /** 不给就是现在的学期 */
+  study(sem?: number): Promise<Study>
   studyOpen(path: string): Promise<void>
   studyReveal(path: string | null): Promise<void>
   studyRead(id: number, on: boolean): Promise<void>
@@ -247,6 +320,8 @@ export interface Backend {
   /** file 是笔记文件的编号，放进回收站 */
   noteDelete(file: number): Promise<void>
   noteDrop(paths: string[], id: number, copy: boolean): Promise<Put>
+  /** 学习文件夹里的一个子文件夹 */
+  studyFolder(path: string): Promise<Entry[]>
   homework(id: number): Promise<Homework>
   homeworkReveal(id: number): Promise<void>
   homeworkDrop(paths: string[], id: number, area: Area, copy: boolean): Promise<Put>
@@ -302,10 +377,10 @@ function on<T>(event: string, f: (payload: T) => void): () => void {
 }
 
 /** 选文件的窗口会拿走焦点，这期间面板不能自动收起 */
-async function pick(options: { title: string; directory?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string | null> {
+async function pick(options: { title: string; directory?: boolean; multiple?: boolean; filters?: { name: string; extensions: string[] }[] }): Promise<string | null> {
   await invoke('panel_hold', { on: true })
   try {
-    return (await open({ ...options, multiple: false })) as string | null
+    return (await open({ multiple: false, ...options })) as string | null
   } finally {
     await invoke('panel_hold', { on: false })
   }
@@ -317,7 +392,15 @@ const tauri = (): Backend => ({
   view: getCurrentWindow().label as Backend['view'],
   state: () => invoke('app_state'),
   set: (key, value) => invoke('set_setting', { key, value }),
-  saveTerm: (term) => invoke('save_term', { term }),
+  semDates: (plan) => invoke('sem_dates', { plan }),
+  semSave: (id, plan) => invoke('sem_save', { id, plan }),
+  semAdd: (at, plan) => invoke('sem_add', { at, plan }),
+  semCancel: () => invoke('sem_cancel'),
+  semList: () => invoke('sem_list'),
+  schoolScan: (root) => invoke('school_scan', { root }),
+  schoolMissing: (root, sems) => invoke('school_missing', { root, sems }),
+  schoolSave: (root, sems, year, num) => invoke('school_save', { root, sems, year, num }),
+  setStudyRoot: (path) => invoke('set_study_root', { path }),
   saveExam: (exam) => invoke('save_exam', { exam }),
   deleteExam: (id) => invoke('delete_exam', { id }),
   saveAssignment: (assignment) => invoke('save_assignment', { assignment }),
@@ -362,7 +445,7 @@ const tauri = (): Backend => ({
   appStart: (id) => invoke('app_start', { id }),
   groupSave: (id, name) => invoke('app_group_save', { id, name }),
   groupRemove: (id) => invoke('app_group_remove', { id }),
-  study: () => invoke('study_list'),
+  study: (sem) => invoke('study_list', { sem }),
   studyOpen: (path) => invoke('study_open', { path }),
   studyReveal: (path) => invoke('study_reveal', { path }),
   studyRead: (id, on) => invoke('study_read', { id, on }),
@@ -378,6 +461,7 @@ const tauri = (): Backend => ({
   noteClear: (id) => invoke('note_clear', { id }),
   noteDelete: (file) => invoke('note_delete', { file }),
   noteDrop: (paths, id, copy) => invoke('note_drop', { paths, id, copy }),
+  studyFolder: (path) => invoke('study_folder', { path }),
   homework: (id) => invoke('homework_list', { id }),
   homeworkReveal: (id) => invoke('homework_reveal', { id }),
   homeworkDrop: (paths, id, area, copy) => invoke('homework_drop', { paths, id, area, copy }),
@@ -418,8 +502,13 @@ const tauri = (): Backend => ({
 export const backend: Backend =
   import.meta.env.DEV && !('__TAURI_INTERNALS__' in window) ? (await import('./dev/mock')).mock() : tauri()
 
-export function useAppState(): AppState | null {
+export function useAppState(now: Date): AppState | null {
   const [state, setState] = useState<AppState | null>(null)
+  // 学期刚结束或刚开学，换成那个学期的课程、考试和作业
+  const moved = !!state && phaseOf(now, state.sem, state.next).active !== state.active
+  useEffect(() => {
+    if (moved) void backend.state().then(setState)
+  }, [moved])
   useEffect(() => {
     const load = () => void backend.state().then(setState)
     load()

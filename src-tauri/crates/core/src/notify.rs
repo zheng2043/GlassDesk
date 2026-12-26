@@ -71,15 +71,17 @@ fn moment(date: &str, time: Option<&str>) -> Option<(NaiveDateTime, bool)> {
     }
 }
 
-/// 所有的提醒，包括时间已经过去的，按时间排好。
-pub fn plan(exams: &[Exam], assignments: &[Assignment], exam_stages: &str, assignment_stages: &str) -> Vec<Reminder> {
+/// 所有的提醒，包括时间已经过去的，按时间排好。`rules` 依次是考试、作业提前多久。
+/// 学期在 `until` 结束，之后不再为没交的作业打扰。
+pub fn plan(exams: &[Exam], assignments: &[Assignment], rules: [&str; 2], until: Option<NaiveDateTime>) -> Vec<Reminder> {
+    let [exam_stages, assignment_stages] = rules;
     let mut out = vec![];
     let mut add = |page: &'static str, id: i64, (event, has_time): (NaiveDateTime, bool), rules: &str, title: String, tail: String| {
         for (name, stage) in stages(rules) {
             let at = match stage {
                 Stage::Days(n) => (event.date() - Duration::days(n)).and_hms_opt(MORNING, 0, 0).unwrap(),
-                // 没写时间的考试，不知道几小时前是什么时候
-                Stage::Hours(_) if page == "exams" && !has_time => continue,
+                // 没写时间的，不知道几小时前是什么时候
+                Stage::Hours(_) if page != "assignments" && !has_time => continue,
                 Stage::Hours(n) => event - Duration::hours(n),
             };
             out.push(Reminder {
@@ -111,6 +113,7 @@ pub fn plan(exams: &[Exam], assignments: &[Assignment], exam_stages: &str, assig
         let name = if a.name.is_empty() { "作业" } else { &a.name };
         add("assignments", id, when, assignment_stages, format!("{} {name}", a.course), " 截止".into());
     }
+    out.retain(|r| r.page != "assignments" || until.is_none_or(|t| r.at < t));
     out.sort_by_key(|r| r.at);
     out
 }
@@ -161,7 +164,7 @@ mod tests {
 
     #[test]
     fn plans_each_stage_and_words_it_for_that_moment() {
-        let plan = plan(&[exam(1, "2027-01-12", Some("10:00"))], &[], EXAM_STAGES, "");
+        let plan = plan(&[exam(1, "2027-01-12", Some("10:00"))], &[], [EXAM_STAGES, ""], None);
         let said: Vec<_> = plan.iter().map(|r| (r.at.to_string(), r.body(r.at))).collect();
         assert_eq!(said[0], ("2027-01-05 09:00:00".into(), "还有 7 天，1/12 周二 10:00 · LT 3".into()));
         assert_eq!(said[1], ("2027-01-11 09:00:00".into(), "明天 10:00 · LT 3".into()));
@@ -174,7 +177,7 @@ mod tests {
     fn leaves_out_what_cannot_be_timed() {
         // 没写时间的考试没有「2 小时前」，没填日期和已提交的作业不提醒
         let all = [homework(1, None, None, false), homework(2, Some("2027-01-12"), None, true), homework(3, Some("2027-01-12"), None, false)];
-        let plan = plan(&[exam(1, "2027-01-12", None)], &all, EXAM_STAGES, "1d,2h,坏的,d");
+        let plan = plan(&[exam(1, "2027-01-12", None)], &all, [EXAM_STAGES, "1d,2h,坏的,d"], None);
         let said: Vec<_> = plan.iter().map(|r| (r.tag.as_str(), r.body(r.at))).collect();
         assert_eq!(
             said,
@@ -188,9 +191,17 @@ mod tests {
     }
 
     #[test]
+    fn stops_with_the_term() {
+        let all = [homework(3, Some("2027-01-20"), None, false)];
+        let tags = |until: &str| plan(&[exam(1, "2027-01-20", None)], &all, ["1d", "7d,1d"], Some(at(until))).iter().map(|r| r.tag.clone()).collect::<Vec<_>>();
+        assert_eq!(tags("2027-01-18T00:00:00"), ["assignments-3-7d", "exams-1-1d"]);
+        assert_eq!(tags("2027-01-13T09:00:00"), ["exams-1-1d"]);
+    }
+
+    #[test]
     fn makes_up_only_the_latest_missed_one() {
         let all = [exam(1, "2027-01-12", Some("10:00")), exam(2, "2027-01-20", Some("10:00"))];
-        let plan = plan(&all, &[], EXAM_STAGES, "");
+        let plan = plan(&all, &[], [EXAM_STAGES, ""], None);
         let mut done = HashSet::new();
         let tags = |now: &str, done: &HashSet<String>| missed(&plan, done, at(now)).iter().map(|r| r.tag.clone()).collect::<Vec<_>>();
         assert_eq!(tags("2027-01-11T12:00:00", &done), ["exams-1-1d"]);
@@ -201,7 +212,7 @@ mod tests {
         done.extend(plan.iter().map(|r| r.key.clone()));
         assert!(tags("2027-01-11T12:00:00", &done).is_empty());
         // 改了日期，重新提醒
-        let moved = super::plan(&[exam(1, "2027-01-13", Some("10:00"))], &[], EXAM_STAGES, "");
+        let moved = super::plan(&[exam(1, "2027-01-13", Some("10:00"))], &[], [EXAM_STAGES, ""], None);
         assert_eq!(missed(&moved, &done, at("2027-01-12T12:00:00")).len(), 1);
     }
 }

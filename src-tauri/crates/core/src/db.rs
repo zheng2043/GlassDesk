@@ -108,32 +108,54 @@ CREATE TABLE app (
 );
 ", "
 ALTER TABLE app ADD COLUMN target TEXT;
+", "
+CREATE TABLE sem (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  year INTEGER, num INTEGER, folder TEXT,
+  start_date TEXT, weeks INTEGER, review INTEGER NOT NULL DEFAULT 0, exam INTEGER NOT NULL DEFAULT 0, end_date TEXT,
+  teach_to TEXT, review_from TEXT, review_to TEXT, exam_from TEXT, exam_to TEXT,
+  holiday_weeks INTEGER, holiday_from TEXT, holiday_to TEXT,
+  UNIQUE (year, num)
+);
+CREATE TABLE sem_break (
+  sem INTEGER NOT NULL REFERENCES sem(id) ON DELETE CASCADE,
+  label TEXT NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  counts_as_week INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO sem (id, folder, start_date, end_date) SELECT 1,
+  (SELECT value FROM setting WHERE key = 'study_root'),
+  (SELECT start_date FROM term WHERE id = 'current'),
+  (SELECT end_date FROM term WHERE id = 'current');
+INSERT INTO sem_break SELECT 1, label, start_date, end_date, counts_as_week FROM term_break WHERE term_id = 'current';
+INSERT INTO setting VALUES ('sem_now', '1');
+DELETE FROM setting WHERE key = 'study_root';
+DROP TABLE term_break;
+DROP TABLE term;
+CREATE TABLE course_new (
+  id INTEGER PRIMARY KEY,
+  sem INTEGER NOT NULL REFERENCES sem(id),
+  name TEXT NOT NULL, disk_id TEXT,
+  tut_offset INTEGER NOT NULL DEFAULT 0, lab_offset INTEGER NOT NULL DEFAULT 0,
+  tut_declined INTEGER, lab_declined INTEGER,
+  UNIQUE (sem, name)
+);
+INSERT INTO course_new SELECT id, 1, name, disk_id, tut_offset, lab_offset, tut_declined, lab_declined FROM course;
+DROP TABLE course;
+ALTER TABLE course_new RENAME TO course;
+ALTER TABLE exam ADD COLUMN sem INTEGER REFERENCES sem(id);
+UPDATE exam SET sem = 1;
+ALTER TABLE assignment ADD COLUMN sem INTEGER REFERENCES sem(id);
+UPDATE assignment SET sem = 1;
 "];
 
+/// 有这么多段的数据库都是以前的版本，升级前先留一份
+const BEFORE_SEMS: usize = 10;
+
 const SETTING_KEYS: &[&str] = &[
-    "study_root", "games_root", "workspace_root", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
+    "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
     "notify_exam", "notify_assignment", "notify_ready", "ai", "ai_edge", "folded",
     "shortcut.toggle", "shortcut.study", "shortcut.games", "shortcut.claude",
 ];
-
-const TERM_ID: &str = "current";
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Term {
-    pub start_date: String,
-    pub end_date: String,
-    #[serde(default)]
-    pub breaks: Vec<Break>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Break {
-    pub label: String,
-    pub start_date: String,
-    pub end_date: String,
-    #[serde(default)]
-    pub counts_as_week: bool,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Exam {
@@ -183,7 +205,7 @@ impl Assignment {
         match (&self.due_date, &self.due_time) {
             (None, Some(_)) => Err("填了时间，还要选日期".into()),
             (date, time) => {
-                date.as_deref().map(day).transpose()?;
+                date.as_deref().map(crate::term::day).transpose()?;
                 clock(time.as_deref())
             }
         }
@@ -198,7 +220,7 @@ impl Exam {
         if !["quiz", "test", "midterm", "final"].contains(&self.kind.as_str()) {
             return Err("未知的考试类型".into());
         }
-        day(&self.date)?;
+        crate::term::day(&self.date)?;
         clock(self.time.as_deref())
     }
 }
@@ -223,38 +245,31 @@ fn clock(s: Option<&str>) -> Result<()> {
     }
 }
 
-fn day(s: &str) -> Result<chrono::NaiveDate> {
-    chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| format!("日期格式不对：{s}"))
-}
-
-impl Term {
-    pub fn check(&self) -> Result<()> {
-        let (start, end) = (day(&self.start_date)?, day(&self.end_date)?);
-        if end <= start {
-            return Err("学期结束日期要晚于开始日期".into());
-        }
-        for b in &self.breaks {
-            let (s, e) = (day(&b.start_date)?, day(&b.end_date)?);
-            if b.label.trim().is_empty() {
-                return Err("假期需要一个名称".into());
-            }
-            if e < s {
-                return Err(format!("「{}」的结束日期早于开始日期", b.label));
-            }
-            if s < start || e > end {
-                return Err(format!("「{}」不在学期范围内", b.label));
-            }
-        }
-        Ok(())
-    }
-}
-
 impl Db {
     pub fn open(path: &Path) -> Result<Db> {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(err)?;
         }
-        Self::init(Connection::open(path).map_err(err)?)
+        let c = Connection::open(path).map_err(err)?;
+        let done: usize = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(err)?;
+        if (1..=BEFORE_SEMS).contains(&done) {
+            Self::keep_old(&c, path)?;
+        }
+        Self::init(c)
+    }
+
+    /// 这次升级要重排课程和学期，先把整个数据库原样留一份，不会被每天的备份挤掉。
+    fn keep_old(c: &Connection, path: &Path) -> Result<()> {
+        let dir = path.with_file_name("backups");
+        fs::create_dir_all(&dir).map_err(err)?;
+        let copy = dir.join("before-0.16.0.db");
+        if !copy.exists() {
+            let half = dir.join("before-0.16.0.tmp");
+            let _ = fs::remove_file(&half);
+            c.execute("VACUUM INTO ?1", [half.to_string_lossy()]).map_err(|e| format!("升级前备份数据没有成功，先没有升级：{e}"))?;
+            fs::rename(&half, &copy).map_err(err)?;
+        }
+        Ok(())
     }
 
     pub fn memory() -> Result<Db> {
@@ -262,7 +277,8 @@ impl Db {
     }
 
     pub(crate) fn init(mut c: Connection) -> Result<Db> {
-        c.pragma_update(None, "foreign_keys", true).map_err(err)?;
+        // 升级时要重建表，建好、查过以后再打开外键检查
+        c.pragma_update(None, "foreign_keys", false).map_err(err)?;
         c.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(())).map_err(err)?;
         let done: usize = c.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(err)?;
         if done > MIGRATIONS.len() {
@@ -271,9 +287,14 @@ impl Db {
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
             let tx = c.transaction().map_err(err)?;
             tx.execute_batch(sql).map_err(err)?;
+            let broken: Option<String> = tx.query_row("PRAGMA foreign_key_check", [], |r| r.get(0)).optional().map_err(err)?;
+            if let Some(table) = broken {
+                return Err(format!("升级数据时 {table} 对不上，没有改动"));
+            }
             tx.pragma_update(None, "user_version", i + 1).map_err(err)?;
             tx.commit().map_err(err)?;
         }
+        c.pragma_update(None, "foreign_keys", true).map_err(err)?;
         Ok(Db(c))
     }
 
@@ -304,60 +325,14 @@ impl Db {
         Ok(())
     }
 
-    pub fn term(&self) -> Result<Option<Term>> {
-        let head = self
-            .0
-            .query_row("SELECT start_date, end_date FROM term WHERE id = ?1", [TERM_ID], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            })
-            .optional()
-            .map_err(err)?;
-        let Some((start_date, end_date)) = head else { return Ok(None) };
+    /// 一个学期的考试，按时间排好。
+    pub fn exams(&self, sem: i64) -> Result<Vec<Exam>> {
         let mut st = self
             .0
-            .prepare("SELECT label, start_date, end_date, counts_as_week FROM term_break WHERE term_id = ?1 ORDER BY start_date")
-            .map_err(err)?;
-        let breaks = st
-            .query_map([TERM_ID], |r| {
-                Ok(Break { label: r.get(0)?, start_date: r.get(1)?, end_date: r.get(2)?, counts_as_week: r.get(3)? })
-            })
-            .map_err(err)?
-            .collect::<rusqlite::Result<_>>()
-            .map_err(err)?;
-        Ok(Some(Term { start_date, end_date, breaks }))
-    }
-
-    /// 传 None 清空学期。写入在一个事务里，失败时旧数据不变。
-    pub fn save_term(&mut self, term: Option<&Term>) -> Result<()> {
-        if let Some(t) = term {
-            t.check()?;
-        }
-        let tx = self.0.transaction().map_err(err)?;
-        tx.execute("DELETE FROM term WHERE id = ?1", [TERM_ID]).map_err(err)?;
-        if let Some(t) = term {
-            tx.execute(
-                "INSERT INTO term (id, name, start_date, end_date) VALUES (?1, '本学期', ?2, ?3)",
-                params![TERM_ID, t.start_date, t.end_date],
-            )
-            .map_err(err)?;
-            for (i, b) in t.breaks.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO term_break VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![format!("{TERM_ID}-{i}"), TERM_ID, b.label.trim(), b.start_date, b.end_date, b.counts_as_week],
-                )
-                .map_err(err)?;
-            }
-        }
-        tx.commit().map_err(err)
-    }
-
-    pub fn exams(&self) -> Result<Vec<Exam>> {
-        let mut st = self
-            .0
-            .prepare("SELECT id, course, kind, date, time, location, note, reminded_on FROM exam ORDER BY date, time IS NULL, time")
+            .prepare("SELECT id, course, kind, date, time, location, note, reminded_on FROM exam WHERE sem = ?1 ORDER BY date, time IS NULL, time")
             .map_err(err)?;
         let rows = st
-            .query_map([], |r| {
+            .query_map([sem], |r| {
                 Ok(Exam {
                     id: r.get(0)?,
                     course: r.get(1)?,
@@ -373,13 +348,14 @@ impl Db {
         rows.collect::<rusqlite::Result<_>>().map_err(err)
     }
 
-    pub fn save_exam(&self, e: &Exam) -> Result<()> {
+    /// `sem` 只对新加的有用，修改时留在原来的学期。
+    pub fn save_exam(&self, e: &Exam, sem: i64) -> Result<()> {
         e.check()?;
         self.0
             .execute(
-                "INSERT INTO exam (id, course, kind, date, time, location, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(id) DO UPDATE SET
+                "INSERT INTO exam (id, course, kind, date, time, location, note, sem) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(id) DO UPDATE SET
                  course = ?2, kind = ?3, date = ?4, time = ?5, location = ?6, note = ?7",
-                params![e.id, e.course.trim(), e.kind, e.date, e.time, e.location.trim(), e.note.trim()],
+                params![e.id, e.course.trim(), e.kind, e.date, e.time, e.location.trim(), e.note.trim(), sem],
             )
             .map_err(err)?;
         Ok(())
@@ -412,16 +388,16 @@ impl Db {
     }
 
     /// 先截止的在前，没填日期的在最后。
-    pub fn assignments(&self) -> Result<Vec<Assignment>> {
+    pub fn assignments(&self, sem: i64) -> Result<Vec<Assignment>> {
         let mut st = self
             .0
             .prepare(
-                "SELECT id, course, due_date, due_time, kind, note, submitted_at IS NOT NULL, name FROM assignment
+                "SELECT id, course, due_date, due_time, kind, note, submitted_at IS NOT NULL, name FROM assignment WHERE sem = ?1
                  ORDER BY due_date IS NULL, due_date, coalesce(due_time, '23:59'), id",
             )
             .map_err(err)?;
         let rows = st
-            .query_map([], |r| {
+            .query_map([sem], |r| {
                 Ok(Assignment {
                     id: r.get(0)?,
                     course: r.get(1)?,
@@ -438,13 +414,13 @@ impl Db {
     }
 
     /// 是否已提交不在这里改，见 `submit_assignment`。
-    pub fn save_assignment(&self, a: &Assignment) -> Result<()> {
+    pub fn save_assignment(&self, a: &Assignment, sem: i64) -> Result<()> {
         a.check()?;
         self.0
             .execute(
-                "INSERT INTO assignment (id, course, due_date, due_time, kind, note, name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO assignment (id, course, due_date, due_time, kind, note, name, sem) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT(id) DO UPDATE SET course = ?2, due_date = ?3, due_time = ?4, kind = ?5, note = ?6, name = ?7",
-                params![a.id, a.course.trim(), a.due_date, a.due_time, a.kind, a.note.trim(), a.name.trim()],
+                params![a.id, a.course.trim(), a.due_date, a.due_time, a.kind, a.note.trim(), a.name.trim(), sem],
             )
             .map_err(err)?;
         Ok(())
@@ -530,19 +506,39 @@ impl Db {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::term::{Break, Plan};
 
-    fn term() -> Term {
-        Term {
+    /// 停在第 `n` 段的旧数据库
+    pub fn old_database(path: &Path, n: usize) -> Connection {
+        let c = Connection::open(path).unwrap();
+        for m in &MIGRATIONS[..n] {
+            c.execute_batch(m).unwrap();
+        }
+        c.pragma_update(None, "user_version", n).unwrap();
+        c
+    }
+
+    pub fn copy_table(from: &Connection, to: &Connection, table: &str, columns: &str) {
+        let n = columns.split(',').count();
+        let marks = vec!["?"; n].join(", ");
+        let mut st = from.prepare(&format!("SELECT {columns} FROM {table}")).unwrap();
+        let rows = st.query_map([], |r| (0..n).map(|i| r.get::<_, rusqlite::types::Value>(i)).collect::<rusqlite::Result<Vec<_>>>()).unwrap();
+        for row in rows {
+            to.execute(&format!("INSERT INTO {table} ({columns}) VALUES ({marks})"), rusqlite::params_from_iter(row.unwrap())).unwrap();
+        }
+    }
+
+    fn term() -> Plan {
+        Plan {
             start_date: "2027-01-11".into(),
-            end_date: "2027-05-08".into(),
-            breaks: vec![Break {
-                label: "Recess Week".into(),
-                start_date: "2027-02-22".into(),
-                end_date: "2027-02-28".into(),
-                counts_as_week: false,
-            }],
+            weeks: Some(14),
+            review: 1,
+            exam: 2,
+            holiday_weeks: Some(3),
+            breaks: vec![Break { label: "Recess Week".into(), start_date: "2027-02-22".into(), end_date: "2027-02-28".into(), counts_as_week: false }],
+            ..Plan::default()
         }
     }
 
@@ -552,37 +548,32 @@ mod tests {
         assert_eq!(db.get("edge"), None);
         db.set("edge", "left").unwrap();
         db.set("edge", "right").unwrap();
-        db.set("study_root", r"D:\课程\Year 1").unwrap();
+        db.set("games_root", r"D:\课程\Year 1").unwrap();
         assert_eq!(db.get("edge").as_deref(), Some("right"));
-        assert_eq!(db.settings().unwrap().len(), 2);
+        // 另外一个是「现在是哪个学期」
+        assert_eq!(db.settings().unwrap().len(), 3);
         assert!(db.set("nope", "1").is_err());
     }
 
     #[test]
-    fn term_round_trip_replace_and_clear() {
+    fn plan_round_trip_replace_and_clear() {
         let mut db = Db::memory().unwrap();
-        assert_eq!(db.term().unwrap(), None);
-        db.save_term(Some(&term())).unwrap();
-        db.save_term(Some(&term())).unwrap();
-        assert_eq!(db.term().unwrap(), Some(term()));
-        db.save_term(None).unwrap();
-        assert_eq!(db.term().unwrap(), None);
-    }
-
-    #[test]
-    fn bad_term_is_refused_and_old_one_kept() {
-        let mut db = Db::memory().unwrap();
-        db.save_term(Some(&term())).unwrap();
-        let mut t = term();
-        t.end_date = t.start_date.clone();
-        assert!(db.save_term(Some(&t)).is_err());
-        let mut t = term();
-        t.breaks[0].end_date = "2027-06-30".into();
-        assert!(db.save_term(Some(&t)).is_err());
-        let mut t = term();
-        t.start_date = "2027-13-40".into();
-        assert!(db.save_term(Some(&t)).is_err());
-        assert_eq!(db.term().unwrap(), Some(term()));
+        assert_eq!(db.sem(1).unwrap().plan, None);
+        db.save_plan(1, Some(&term())).unwrap();
+        db.save_plan(1, Some(&term())).unwrap();
+        assert_eq!(db.sem(1).unwrap().plan, Some(term()));
+        // 不合理的不存，旧的留着
+        for bad in [Plan { weeks: Some(0), ..term() }, Plan { start_date: "2027-13-40".into(), ..term() }, Plan { start_date: "2027-03-01".into(), ..term() }] {
+            assert!(db.save_plan(1, Some(&bad)).is_err());
+        }
+        assert_eq!(db.sem(1).unwrap().plan, Some(term()));
+        // 改成按日期填
+        let some = |s: &str| Some(s.to_string());
+        let dated = Plan { teach_to: some("2027-04-16"), review_from: some("2027-04-19"), review_to: some("2027-04-23"), exam_from: some("2027-04-26"), exam_to: some("2027-05-07"), ..term() };
+        db.save_plan(1, Some(&dated)).unwrap();
+        assert_eq!(db.sem(1).unwrap().plan, Some(dated));
+        db.save_plan(1, None).unwrap();
+        assert_eq!(db.sem(1).unwrap().plan, None);
     }
 
     fn exam(course: &str, kind: &str, date: &str, time: Option<&str>) -> Exam {
@@ -592,19 +583,19 @@ mod tests {
     #[test]
     fn exams_sort_edit_and_validate() {
         let db = Db::memory().unwrap();
-        db.save_exam(&exam("B", "quiz", "2027-01-08", None)).unwrap();
-        db.save_exam(&exam("A", "final", "2027-01-08", Some("09:00"))).unwrap();
-        db.save_exam(&exam("C", "test", "2027-01-02", Some("14:00"))).unwrap();
-        let mut all = db.exams().unwrap();
+        db.save_exam(&exam("B", "quiz", "2027-01-08", None), 1).unwrap();
+        db.save_exam(&exam("A", "final", "2027-01-08", Some("09:00")), 1).unwrap();
+        db.save_exam(&exam("C", "test", "2027-01-02", Some("14:00")), 1).unwrap();
+        let mut all = db.exams(1).unwrap();
         assert_eq!(all.iter().map(|e| e.course.as_str()).collect::<String>(), "CAB");
         all[0].kind = "midterm".into();
-        db.save_exam(&all[0]).unwrap();
-        assert_eq!(db.exams().unwrap()[0].kind, "midterm");
-        assert_eq!(db.exams().unwrap().len(), 3);
+        db.save_exam(&all[0], 1).unwrap();
+        assert_eq!(db.exams(1).unwrap()[0].kind, "midterm");
+        assert_eq!(db.exams(1).unwrap().len(), 3);
         db.delete_exam(all[0].id.unwrap()).unwrap();
-        assert_eq!(db.exams().unwrap().len(), 2);
+        assert_eq!(db.exams(1).unwrap().len(), 2);
         for bad in [exam(" ", "quiz", "2027-01-08", None), exam("A", "essay", "2027-01-08", None), exam("A", "quiz", "8/1", None), exam("A", "quiz", "2027-01-08", Some("25:00"))] {
-            assert!(db.save_exam(&bad).is_err());
+            assert!(db.save_exam(&bad, 1).is_err());
         }
     }
 
@@ -614,22 +605,22 @@ mod tests {
         let a = |course: &str, date: Option<&str>, time: Option<&str>, kind: &str| Assignment {
             id: None, course: course.into(), name: String::new(), due_date: date.map(Into::into), due_time: time.map(Into::into), kind: kind.into(), note: String::new(), submitted: false,
         };
-        db.save_assignment(&a("D", None, None, "group")).unwrap();
-        db.save_assignment(&a("C", Some("2027-01-08"), None, "group")).unwrap();
-        db.save_assignment(&a("B", Some("2027-01-08"), Some("17:00"), "individual")).unwrap();
-        db.save_assignment(&a("A", Some("2027-01-02"), None, "individual")).unwrap();
-        let all = db.assignments().unwrap();
+        db.save_assignment(&a("D", None, None, "group"), 1).unwrap();
+        db.save_assignment(&a("C", Some("2027-01-08"), None, "group"), 1).unwrap();
+        db.save_assignment(&a("B", Some("2027-01-08"), Some("17:00"), "individual"), 1).unwrap();
+        db.save_assignment(&a("A", Some("2027-01-02"), None, "individual"), 1).unwrap();
+        let all = db.assignments(1).unwrap();
         assert_eq!(all.iter().map(|a| a.course.as_str()).collect::<String>(), "ABCD");
         // 改内容不会动「已提交」
         db.submit_assignment(all[0].id.unwrap(), true).unwrap();
-        db.save_assignment(&Assignment { note: "x".into(), ..all[0].clone() }).unwrap();
-        assert!(db.assignments().unwrap()[0].submitted);
+        db.save_assignment(&Assignment { note: "x".into(), ..all[0].clone() }, 1).unwrap();
+        assert!(db.assignments(1).unwrap()[0].submitted);
         db.submit_assignment(all[0].id.unwrap(), false).unwrap();
-        assert!(!db.assignments().unwrap()[0].submitted);
+        assert!(!db.assignments(1).unwrap()[0].submitted);
         db.delete_assignment(all[0].id.unwrap()).unwrap();
-        assert_eq!(db.assignments().unwrap().len(), 3);
+        assert_eq!(db.assignments(1).unwrap().len(), 3);
         for bad in [a("", None, None, "group"), a("A", None, Some("10:00"), "group"), a("A", Some("x"), None, "group"), a("A", None, None, "team")] {
-            assert!(db.save_assignment(&bad).is_err());
+            assert!(db.save_assignment(&bad, 1).is_err());
         }
     }
 
@@ -640,11 +631,11 @@ mod tests {
         c.execute_batch(MIGRATIONS[1]).unwrap();
         c.execute_batch("PRAGMA user_version = 2; INSERT INTO exam VALUES (7, '数据结构', 'final', '2027-01-08', '14:00', 'LT 3', '');").unwrap();
         let db = Db::init(c).unwrap();
-        let e = db.exams().unwrap().remove(0);
+        let e = db.exams(1).unwrap().remove(0);
         assert_eq!((e.id, e.location.as_str(), &e.reminded_on), (Some(7), "LT 3", &None));
         db.mark_reminded(7, "2027-01-02").unwrap();
-        db.save_exam(&e).unwrap();
-        assert_eq!(db.exams().unwrap()[0].reminded_on.as_deref(), Some("2027-01-02"));
+        db.save_exam(&e, 1).unwrap();
+        assert_eq!(db.exams(1).unwrap()[0].reminded_on.as_deref(), Some("2027-01-02"));
     }
 
     #[test]
@@ -660,7 +651,7 @@ mod tests {
         )
         .unwrap();
         let db = Db::init(c).unwrap();
-        let a = db.assignments().unwrap().remove(0);
+        let a = db.assignments(1).unwrap().remove(0);
         assert_eq!((a.id, a.name.as_str(), a.note.as_str(), a.submitted), (Some(3), "", "交到 Canvas", true));
         let read: bool = db.0.query_row("SELECT read_at IS NOT NULL FROM file WHERE id = 5", [], |r| r.get(0)).unwrap();
         assert!(read);
@@ -693,9 +684,10 @@ mod tests {
         )
         .unwrap();
         let db = Db::init(c).unwrap();
-        assert_eq!(db.get("study_root").as_deref(), Some(r"C:\Users\me\Year 1"));
-        assert_eq!(db.term().unwrap().unwrap().start_date, "2026-09-21");
-        assert!(db.exams().unwrap().is_empty());
+        let sem = db.sem(1).unwrap();
+        assert_eq!(sem.folder.as_deref(), Some(r"C:\Users\me\Year 1"));
+        assert_eq!(sem.plan.unwrap().start_date, "2026-09-21");
+        assert!(db.exams(1).unwrap().is_empty());
         db.set("workspace_root", "D:\\code").unwrap();
     }
 
@@ -707,7 +699,7 @@ mod tests {
         {
             let mut db = Db::open(&path).unwrap();
             db.set("edge", "left").unwrap();
-            db.save_term(Some(&term())).unwrap();
+            db.save_plan(1, Some(&term())).unwrap();
         }
         let db = Db::open(&path).unwrap();
         assert_eq!(db.get("edge").as_deref(), Some("left"));
@@ -721,7 +713,7 @@ mod tests {
         assert_eq!(names.len(), 7);
         assert_eq!(names[0], "glassdesk-2027-01-04.db");
         let copy = Db::open(&backups.join("glassdesk-2027-01-10.db")).unwrap();
-        assert_eq!(copy.term().unwrap(), Some(term()));
+        assert_eq!(copy.sem(1).unwrap().plan, Some(term()));
         drop((db, copy));
         fs::remove_dir_all(&dir).unwrap();
     }

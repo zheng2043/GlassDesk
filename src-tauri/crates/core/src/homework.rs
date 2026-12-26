@@ -43,17 +43,18 @@ fn folder_name(name: &str) -> String {
 impl Db {
     /// 这份作业的文件夹。还没建过，或者被删了，就是空。
     fn homework_dir(&self, root: &Path, id: i64) -> Result<Option<PathBuf>> {
-        let saved: Option<(String, String, Option<String>)> = self
+        let saved: Option<(String, String, Option<String>, Option<String>)> = self
             .0
             .query_row(
-                "SELECT c.name, a.folder, a.disk_id FROM assignment a JOIN course c ON c.id = a.folder_course WHERE a.id = ?1",
+                "SELECT c.name, a.folder, a.disk_id, s.folder FROM assignment a JOIN course c ON c.id = a.folder_course JOIN sem s ON s.id = c.sem WHERE a.id = ?1",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()
             .map_err(err)?;
-        let Some((course, folder, disk)) = saved else { return Ok(None) };
-        let dir = root.join(course).join(&folder);
+        let Some((course, folder, disk, home)) = saved else { return Ok(None) };
+        // 课程可能在另一个学期的文件夹里
+        let dir = home.map_or_else(|| root.to_path_buf(), PathBuf::from).join(course).join(&folder);
         if dir.is_dir() {
             return Ok(Some(dir));
         }
@@ -151,7 +152,7 @@ mod tests {
         (root, Db::memory().unwrap())
     }
     fn add(db: &Db, course: &str, name: &str) -> i64 {
-        db.save_assignment(&Assignment { id: None, course: course.into(), name: name.into(), due_date: None, due_time: None, kind: "group".into(), note: String::new(), submitted: false }).unwrap();
+        db.save_assignment(&Assignment { id: None, course: course.into(), name: name.into(), due_date: None, due_time: None, kind: "group".into(), note: String::new(), submitted: false }, 1).unwrap();
         db.0.last_insert_rowid()
     }
     fn names(list: &[Entry]) -> Vec<&str> {
@@ -196,9 +197,9 @@ mod tests {
         db.study(&root).unwrap();
         assert_eq!(names(&db.homework(&root, a).unwrap().questions), ["spec.pdf"]);
         // 作业改了课程，文件仍在原处找得到
-        let mut item = db.assignments().unwrap().into_iter().find(|x| x.id == Some(a)).unwrap();
+        let mut item = db.assignments(1).unwrap().into_iter().find(|x| x.id == Some(a)).unwrap();
         item.course = "别的课".into();
-        db.save_assignment(&item).unwrap();
+        db.save_assignment(&item, 1).unwrap();
         assert_eq!(names(&db.homework(&root, a).unwrap().questions), ["spec.pdf"]);
         assert_eq!(fs::read_to_string(root.join("Data Structures/Homework/A9.pdf")).unwrap(), "loose");
         // 删掉记录不碰文件

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { backend, type AppState } from '../backend'
 import { dragSource } from '../drop'
+import { activeSem } from '../school'
 import { bare, offsetLabel, taskName, todo, type Task } from '../todo'
 import { fail, refresh, useStudy } from '../useStudy'
 import { FolderButton } from './FolderButton'
@@ -8,11 +9,12 @@ import { FolderButton } from './FolderButton'
 type Attempt = (work: Promise<void>) => void
 
 export function Todo({ state, open }: { state: AppState; open: boolean }) {
-  const root = state.settings.study_root
+  const root = activeSem(state)?.folder
   const { data, error, attempt } = useStudy(root, open)
   const [done, setDone] = useState<ReadonlySet<number>>(new Set())
   const [picking, setPicking] = useState<number | null>(null)
 
+  if (state.active === null) return <p className="empty">假期里没有待办，新学期开始后再来</p>
   if (!root) {
     return (
       <div className="grid h-full place-content-center gap-4 px-6 text-center">

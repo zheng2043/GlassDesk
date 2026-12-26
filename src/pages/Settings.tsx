@@ -1,24 +1,46 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AIS, chosen, inEdge } from '../ai'
-import { backend, type AppState } from '../backend'
+import { backend, type AppState, type Sem } from '../backend'
+import { Folder } from '../icons'
+import { activeSem } from '../school'
 import { FolderButton, type FolderSetting } from './FolderButton'
 import { ShortcutRow } from './ShortcutRow'
-import { TermForm } from './TermForm'
+import { BLANK_PLAN, PlanForm } from './PlanForm'
 
 const SHORTCUT_LABELS = { toggle: '展开或收起面板', study: '打开学习', games: '打开游戏', claude: '打开或收起 AI 对话' }
 
-export function Settings({ state, onAi }: { state: AppState; onAi: () => void }) {
+export function Settings({ state, onAi, onSem, onSchool }: { state: AppState; onAi: () => void; onSem: () => void; onSchool: () => void }) {
+  const sem = activeSem(state) ?? state.sem
   const get = (key: string, fallback: string) => state.settings[key] ?? fallback
   return (
     <div className="grid gap-5 pb-4">
       <Group title="文件夹">
-        <FolderRow state={state} setting="study_root" label="学习" />
+        {state.school ? (
+          <div className="row">
+            <span>学校</span>
+            <button className="folder" title={state.school.root} onClick={onSchool}>
+              <Folder width={18} height={18} />
+              <span>{state.school.root.split(/[\\/]/).filter(Boolean).pop()}{sem?.year ? ` · ${sem.label}` : ''}</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <FolderRow state={state} setting="study_root" label="学习" />
+            <div className="row">
+              <span className="dim min-w-0 !shrink text-[12.5px]">每个新学期自己换文件夹</span>
+              <button className="chip" onClick={onSchool}>按学年管理</button>
+            </div>
+          </>
+        )}
         <FolderRow state={state} setting="games_root" label="游戏" />
         <FolderRow state={state} setting="workspace_root" label="工作台" />
       </Group>
-      <Group title="本学期" note="Week 从开学那一周的周一算起。假期周默认不算进 Week 数。">
-        <TermForm term={state.term} />
-      </Group>
+      {state.sem && <TermSettings key={state.sem.id} title={state.active === null ? '上个学期' : '本学期'} sem={state.sem} />}
+      {state.next ? (
+        <TermSettings key={state.next.id} title="下个学期" sem={state.next} onRemove={() => void backend.semCancel()} />
+      ) : (
+        <button className="secondary !flex-none" onClick={onSem}>添加新学期</button>
+      )}
       <Group title="外观与停靠" note={get('glass', 'auto') === 'auto' ? '主题选自动时，亮的桌面配浅色玻璃，暗的配深色玻璃，这样最通透。' : undefined}>
         <Choice label="停靠在" value={get('edge', 'right')} options={{ left: '左侧', right: '右侧' }} onChange={(v) => backend.set('edge', v)} />
         <Slider label="挂件高度" setting="pill_pos" value={Number(get('pill_pos', '0.4'))} />
@@ -47,6 +69,22 @@ export function Settings({ state, onAi }: { state: AppState; onAi: () => void })
       </Group>
       <p className="note pt-0 text-center">GlassDesk {state.version}</p>
     </div>
+  )
+}
+
+/** 改完整、日期也合理就存下 */
+function TermSettings({ title, sem, onRemove }: { title: string; sem: Sem; onRemove?: () => void }) {
+  const [error, setError] = useState('')
+  return (
+    <section>
+      <h2 className="flex justify-between">
+        {title}
+        <span className="font-normal">{sem.label}</span>
+      </h2>
+      <PlanForm plan={sem.plan ?? BLANK_PLAN} onChange={(plan, dates) => dates && void backend.semSave(sem.id, plan).then(() => setError(''), (e) => setError(String(e)))} />
+      {error && <p className="warn px-1 pt-2" role="alert">{error}</p>}
+      {onRemove && <button className="chip danger mt-3" onClick={onRemove}>先不加这个学期</button>}
+    </section>
   )
 }
 
@@ -134,7 +172,7 @@ function Action({ onClick, children }: { onClick: () => void; children: ReactNod
 }
 
 function FolderRow({ state, setting, label }: { state: AppState; setting: FolderSetting; label: string }) {
-  const path = state.settings[setting]
+  const path = setting === 'study_root' ? (activeSem(state) ?? state.sem)?.folder : state.settings[setting]
   const [missing, setMissing] = useState(false)
   useEffect(() => {
     let live = true

@@ -1,8 +1,8 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { backend, useAppState, useNow, type Backdrop, type Opened, type Term } from './backend'
+import { backend, useAppState, useNow, type Backdrop, type Opened } from './backend'
 import { ExamStrip } from './ExamStrip'
 import { glassStyle, prefersDark } from './glass'
-import { Book, Chat, Check, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin } from './icons'
+import { Book, Chat, Check, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin, Plus } from './icons'
 import { chosen, inEdge } from './ai'
 import { draggingOut } from './drop'
 import { Ai } from './pages/Ai'
@@ -10,13 +10,15 @@ import { Assignments } from './pages/Assignments'
 import { Exams } from './pages/Exams'
 import { Games } from './pages/Games'
 import { Life } from './pages/Life'
+import { NewSem } from './pages/NewSem'
+import { SchoolPage } from './pages/SchoolPage'
 import { Settings } from './pages/Settings'
 import { Study } from './pages/Study'
 import { Todo } from './pages/Todo'
 import { Welcome } from './pages/Welcome'
 import { Workspace } from './pages/Workspace'
 import { SpotlightNav, type NavItem } from './SpotlightNav'
-import { clock, headline, shortDate, termStatus } from './week'
+import { clock, headline, phaseOf, shortDate, type Phase } from './week'
 
 type Tab = 'games' | 'todo' | 'study' | 'assignments' | 'workspace' | 'life'
 const NAV: NavItem<Tab>[] = [
@@ -27,16 +29,16 @@ const NAV: NavItem<Tab>[] = [
   { id: 'life', label: '生活', Icon: Cup },
   { id: 'games', label: '游戏', Icon: Gamepad },
 ]
-type Page = Tab | 'exams' | 'settings' | 'ai'
+type Page = Tab | 'exams' | 'settings' | 'ai' | 'sem' | 'school'
 const isTab = (s: string | null): s is Tab => NAV.some((n) => n.id === s)
-const isPage = (s: string | null): s is Page => s === 'settings' || s === 'exams' || s === 'ai' || isTab(s)
+const isPage = (s: string | null): s is Page => s === 'settings' || s === 'exams' || s === 'ai' || s === 'sem' || s === 'school' || isTab(s)
 const isField = (t: EventTarget | null) => t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && !['range', 'checkbox'].includes(t.type))
 
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 export function Panel() {
-  const state = useAppState()
   const now = useNow()
+  const state = useAppState(now)
   const [page, setPage] = useState<Page>('study')
   const [pinned, setPinned] = useState(false)
   const [open, setOpen] = useState(false)
@@ -58,11 +60,11 @@ export function Panel() {
         // 收起后别留着输入框的焦点，否则下次展开会以为还在输入
         ;(document.activeElement as HTMLElement | null)?.blur()
       }),
-      // 待办和考试页接不了文件。拖着文件经过导航时，可以在它们之间切换
+      // 考试和设置页接不了文件。拖着文件经过导航时，可以在它们之间切换
       backend.onFileDrag((e) => {
         if (e.type !== 'over' || draggingOut()) return
         const tab = document.elementFromPoint(e.x, e.y)?.closest<HTMLElement>('[data-tab]')?.dataset.tab
-        const takes = (p: string | undefined) => p === 'study' || p === 'assignments' || p === 'workspace' || p === 'life' || p === 'games'
+        const takes = (p: string | undefined) => p === 'study' || p === 'todo' || p === 'assignments' || p === 'workspace' || p === 'life' || p === 'games'
         setPage((p) => (takes(tab) ? (tab as Page) : takes(p) || p === 'ai' ? p : 'study'))
       }),
     ]
@@ -98,6 +100,8 @@ export function Panel() {
   const welcome = !state.settings.onboarded
   const edge = state.settings.edge === 'left' ? 'left' : 'right'
   const ai = chosen(state.settings)
+  const { phase } = phaseOf(now, state.sem, state.next)
+  const holiday = phase.kind === 'holiday' || phase.kind === 'over'
   const openAi = () => {
     if (page === 'ai') return setPage('study')
     // 放不进面板的直接叫出小窗口；打不开时到 AI 页说明原因
@@ -117,7 +121,7 @@ export function Panel() {
           <div className="glass-lens" />
           <div className="glass-veil" />
         </div>
-        <Header term={state.term} now={now}>
+        <Header phase={phase} now={now}>
           <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，不自动收起'} onClick={togglePin}>
             <Pin />
           </button>
@@ -139,15 +143,25 @@ export function Panel() {
           <Welcome state={state} onDone={() => setPage('study')} />
         ) : (
           <>
-            <ExamStrip exams={state.exams} now={now} open={open} onOpen={() => setPage('exams')} />
+            {phase.kind === 'over' && page !== 'sem' && (
+              <button className="primary new-sem" onClick={() => setPage('sem')}>
+                <Plus width={18} height={18} />
+                添加新学期
+              </button>
+            )}
+            <ExamStrip exams={state.exams} now={now} open={open} holiday={holiday} onOpen={() => setPage('exams')} />
             <SpotlightNav items={NAV} active={isTab(page) ? page : null} onSelect={setPage} />
             <div className="page" data-ai={page === 'ai' || undefined} key={page}>
               {page === 'study' ? (
-                <Study state={state} open={open} />
+                <Study state={state} open={open} phase={phase} onAdd={() => setPage('sem')} onExams={() => setPage('exams')} onSchool={() => setPage('school')} />
               ) : page === 'todo' ? (
                 <Todo state={state} open={open} />
               ) : page === 'settings' ? (
-                <Settings state={state} onAi={() => setPage('ai')} />
+                <Settings state={state} onAi={() => setPage('ai')} onSem={() => setPage('sem')} onSchool={() => setPage('school')} />
+              ) : page === 'sem' ? (
+                <NewSem state={state} onDone={() => setPage('study')} onBack={() => setPage('study')} />
+              ) : page === 'school' ? (
+                <SchoolPage state={state} onDone={() => setPage('study')} />
               ) : page === 'ai' ? (
                 <Ai state={state} open={open} onSettings={() => setPage('settings')} />
               ) : page === 'exams' ? (
@@ -169,23 +183,22 @@ export function Panel() {
   )
 }
 
-function Header({ term, now, children }: { term: Term | null; now: Date; children: ReactNode }) {
-  const status = termStatus(now, term)
+function Header({ phase, now, children }: { phase: Phase; now: Date; children: ReactNode }) {
   return (
     <header>
       <div className="flex items-start justify-between gap-3">
         <h1>
-          <strong>{headline(status)}</strong>
+          <strong>{headline(phase)}</strong>
           <time dateTime={now.toISOString()}>
             {shortDate(now)} {clock(now)}
           </time>
         </h1>
         <div className="flex shrink-0 gap-1.5">{children}</div>
       </div>
-      {'cells' in status && (
-        <div className="weeks" role="img" aria-label={`本学期共 ${status.cells.length} 周`}>
-          {status.cells.map((c, i) => (
-            <i key={i} data-cell={c} />
+      {'cells' in phase && (
+        <div className="weeks" role="img" aria-label={`本学期共 ${phase.cells.length} 周`}>
+          {phase.cells.map((c, i) => (
+            <i key={i} data-cell={c.state} data-part={c.part} />
           ))}
         </div>
       )}

@@ -192,6 +192,7 @@ struct Row {
     size: i64,
     mtime: i64,
     read: bool,
+    sem: i64,
 }
 
 /// 只有这些有编号，用来记已读、配对和笔记
@@ -205,7 +206,8 @@ impl Db {
         let mut dirs: Vec<Found> =
             entries(root).map_err(|e| format!("读不了学习文件夹：{e}"))?.into_iter().filter(|f| f.dir).collect();
         dirs.sort_by(|a, b| natural(&a.name, &b.name));
-        let ids = self.match_courses(&dirs)?;
+        let sem = self.sem_at(root)?;
+        let ids = self.match_courses(sem, &dirs)?;
         let mut chosen: HashMap<i64, HashMap<String, Role>> = HashMap::new();
         {
             let mut st = self.0.prepare("SELECT course, folder, role FROM folder_role").map_err(err)?;
@@ -223,37 +225,54 @@ impl Db {
             let (folders, items) = read_course(&d.path, chosen.get(&id).unwrap_or(&empty)).unwrap_or_default();
             courses.push(Course { id, name: d.name, path: d.path, folders, items, offsets: Offsets::default(), offer: None });
         }
-        self.match_files(&mut courses)?;
+        self.match_files(sem, &mut courses)?;
         self.link(&mut courses)?;
         self.fill_notes(&mut courses)?;
         Ok(courses)
     }
 
-    fn match_courses(&mut self, dirs: &[Found]) -> Result<Vec<i64>> {
-        let known: Vec<(i64, String, Option<String>)> = {
-            let mut st = self.0.prepare("SELECT id, name, disk_id FROM course").map_err(err)?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+    fn match_courses(&mut self, sem: i64, dirs: &[Found]) -> Result<Vec<i64>> {
+        struct Known {
+            id: i64,
+            name: String,
+            disk: Option<String>,
+            sem: i64,
+            folder: Option<String>,
+        }
+        let known: Vec<Known> = {
+            let mut st = self.0.prepare("SELECT c.id, c.name, c.disk_id, c.sem, s.folder FROM course c JOIN sem s ON s.id = c.sem").map_err(err)?;
+            let rows = st
+                .query_map([], |r| Ok(Known { id: r.get(0)?, name: r.get(1)?, disk: r.get(2)?, sem: r.get(3)?, folder: r.get(4)? }))
+                .map_err(err)?;
             rows.collect::<rusqlite::Result<_>>().map_err(err)?
         };
         let here: HashSet<&str> = dirs.iter().map(|d| d.name.as_str()).collect();
         let mut out = vec![];
         for d in dirs {
-            if let Some((id, ..)) = known.iter().find(|(_, name, _)| *name == d.name) {
-                out.push(*id);
+            if let Some(k) = known.iter().find(|k| k.sem == sem && k.name == d.name) {
+                out.push(k.id);
                 continue;
             }
             let disk = disk_id(&d.path);
-            // 文件夹改了名：原来的名字不在了，编号却对得上
-            let renamed = known.iter().find(|(id, name, k)| k.is_some() && *k == disk && !here.contains(name.as_str()) && !out.contains(id));
-            let tx = self.0.transaction().map_err(err)?;
-            if let Some((id, old, _)) = renamed {
-                tx.execute("UPDATE course SET name = ?2 WHERE id = ?1", params![id, d.name]).map_err(err)?;
-                for table in ["exam", "assignment"] {
-                    tx.execute(&format!("UPDATE {table} SET course = ?2 WHERE course = ?1"), params![old, d.name]).map_err(err)?;
+            // 文件夹改了名，或者整个搬到了另一个学期：原来的位置不在了，编号却对得上
+            let gone = |k: &Known| {
+                if k.sem == sem {
+                    !here.contains(k.name.as_str())
+                } else {
+                    k.folder.as_ref().is_none_or(|f| !Path::new(f).join(&k.name).is_dir())
                 }
-                out.push(*id);
+            };
+            let renamed = known.iter().find(|k| k.disk.is_some() && k.disk == disk && !out.contains(&k.id) && gone(k));
+            let tx = self.0.transaction().map_err(err)?;
+            if let Some(k) = renamed {
+                tx.execute("UPDATE course SET name = ?2, sem = ?3 WHERE id = ?1", params![k.id, d.name, sem]).map_err(err)?;
+                for table in ["exam", "assignment"] {
+                    tx.execute(&format!("UPDATE {table} SET course = ?2 WHERE course = ?1 AND sem = ?3"), params![k.name, d.name, k.sem])
+                        .map_err(err)?;
+                }
+                out.push(k.id);
             } else {
-                tx.execute("INSERT INTO course (name, disk_id) VALUES (?1, ?2)", params![d.name, disk]).map_err(err)?;
+                tx.execute("INSERT INTO course (sem, name, disk_id) VALUES (?1, ?2, ?3)", params![sem, d.name, disk]).map_err(err)?;
                 out.push(tx.last_insert_rowid());
             }
             tx.commit().map_err(err)?;
@@ -261,13 +280,13 @@ impl Db {
         Ok(out)
     }
 
-    fn match_files(&mut self, courses: &mut [Course]) -> Result<()> {
+    fn match_files(&mut self, sem: i64, courses: &mut [Course]) -> Result<()> {
         let rows: Vec<Row> = {
             let mut st =
-                self.0.prepare("SELECT id, course, rel_path, disk_id, size, mtime, read_at IS NOT NULL FROM file").map_err(err)?;
+                self.0.prepare("SELECT f.id, f.course, f.rel_path, f.disk_id, f.size, f.mtime, f.read_at IS NOT NULL, c.sem FROM file f JOIN course c ON c.id = f.course").map_err(err)?;
             let rows = st
                 .query_map([], |r| {
-                    Ok(Row { id: r.get(0)?, course: r.get(1)?, rel: r.get(2)?, disk: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, read: r.get(6)? })
+                    Ok(Row { id: r.get(0)?, course: r.get(1)?, rel: r.get(2)?, disk: r.get(3)?, size: r.get(4)?, mtime: r.get(5)?, read: r.get(6)?, sem: r.get(7)? })
                 })
                 .map_err(err)?;
             rows.collect::<rusqlite::Result<_>>().map_err(err)?
@@ -275,7 +294,21 @@ impl Db {
         let by_path: HashMap<(i64, &str), usize> = rows.iter().enumerate().map(|(i, r)| ((r.course, r.rel.as_str()), i)).collect();
         let here: HashSet<(i64, String)> =
             courses.iter().flat_map(|c| c.items.iter().filter(|i| tracked(i)).map(|i| (c.id, i.rel.clone()))).collect();
-        let gone = |r: &Row| !here.contains(&(r.course, r.rel.clone()));
+        // 别的学期的文件，要去它原来的地方看一眼才知道是不是真的搬走了。
+        // 那个学期的文件夹整个打不开时（例如硬盘没接上），一律当作还在
+        let elsewhere: HashMap<i64, PathBuf> = {
+            let mut st = self.0.prepare("SELECT c.id, s.folder, c.name FROM course c JOIN sem s ON s.id = c.sem WHERE s.id <> ?1 AND s.folder IS NOT NULL").map_err(err)?;
+            let rows = st.query_map([sem], |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(err)?;
+            let rows: Vec<(i64, String, String)> = rows.collect::<rusqlite::Result<_>>().map_err(err)?;
+            rows.into_iter().filter(|(_, f, _)| Path::new(f).is_dir()).map(|(id, f, name)| (id, Path::new(&f).join(name))).collect()
+        };
+        let gone = |r: &Row| {
+            if r.sem == sem {
+                !here.contains(&(r.course, r.rel.clone()))
+            } else {
+                elsewhere.get(&r.course).is_some_and(|dir| !dir.join(&r.rel).exists())
+            }
+        };
 
         let mut used = HashSet::new();
         let mut fresh: Vec<(i64, &mut Item, Option<String>)> = vec![];
@@ -305,11 +338,11 @@ impl Db {
                 let mut hits = rows.iter().filter(|r| {
                     !used.contains(&r.id)
                         && match pass {
-                            0 => gone(r) && disk.is_some() && r.disk == *disk,
+                            0 => disk.is_some() && r.disk == *disk && gone(r),
                             1 => r.course == *course && r.rel == item.rel,
                             _ => {
                                 let name = r.rel.rsplit('/').next();
-                                gone(r) && (r.size, r.mtime) == (item.size, item.mtime) && name == Some(&item.name)
+                                (r.size, r.mtime) == (item.size, item.mtime) && name == Some(&item.name) && gone(r)
                             }
                         }
                 });
@@ -583,10 +616,10 @@ mod tests {
         r.file("A/Lectures/ch2.pdf", "downloaded again");
         assert_eq!(r.read_names(), ["ch2.pdf"]);
         // 课程文件夹改名，考试里填的课程名也跟着改
-        r.1.save_exam(&crate::db::Exam { id: None, course: "A".into(), kind: "quiz".into(), date: "2027-01-01".into(), time: None, location: String::new(), note: String::new(), reminded_on: None }).unwrap();
+        r.1.save_exam(&crate::db::Exam { id: None, course: "A".into(), kind: "quiz".into(), date: "2027-01-01".into(), time: None, location: String::new(), note: String::new(), reminded_on: None }, 1).unwrap();
         r.mv("A", "Algorithms");
         assert_eq!(r.read_names(), ["ch2.pdf"]);
-        assert_eq!(r.1.exams().unwrap()[0].course, "Algorithms");
+        assert_eq!(r.1.exams(1).unwrap()[0].course, "Algorithms");
         assert_eq!(r.scan().len(), 2);
     }
 
@@ -679,8 +712,8 @@ mod tests {
             // 作业在原有的 ass 里有自己的子文件夹
             r.1.save_assignment(&crate::db::Assignment {
                 id: None, course: "CS".into(), name: "Assignment 1".into(), due_date: None, due_time: None, kind: "individual".into(), note: String::new(), submitted: false,
-            }).unwrap();
-            let id = r.1.assignments().unwrap()[0].id.unwrap();
+            }, 1).unwrap();
+            let id = r.1.assignments(1).unwrap()[0].id.unwrap();
             let root = r.0.clone();
             assert_eq!(r.1.homework_area(&root, id, crate::homework::Area::Work).unwrap(), root.join(format!("CS/{dash}ass/Assignment 1/My work")));
             assert_eq!(dirs(&r), mine);

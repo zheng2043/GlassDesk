@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { dueText, names, nextName, timeLeft, urgency } from '../assignments'
-import { backend, type AppState, type Area, type Assignment, type Entry, type Homework } from '../backend'
-import { DropBar, dragSource, useFileDrop } from '../drop'
-import { Back, File, Folder, Pencil, Plus, Trash } from '../icons'
-import { fail, refresh } from '../useStudy'
+import { backend, type AppState, type Area, type Assignment, type Homework } from '../backend'
+import { DropBar, useFileDrop } from '../drop'
+import { Files } from '../Files'
+import { Back, Folder, Pencil, Plus, Trash } from '../icons'
+import { activeSem } from '../school'
 import { FolderButton } from './FolderButton'
 
 const BLANK: Assignment = { id: null, course: '', name: '', due_date: null, due_time: null, kind: 'individual', note: '', submitted: false }
@@ -15,6 +16,7 @@ let last: number | null = null
 
 export function Assignments({ state, now, open }: { state: AppState; now: Date; open: boolean }) {
   const all = state.assignments
+  const root = activeSem(state)?.folder
   const [draft, setDraft] = useState<Assignment | null>(all.length ? null : BLANK)
   const [selected, setSelected] = useState(last)
   const [files, setFiles] = useState<Homework | null>(null)
@@ -29,13 +31,13 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
   const id = item?.id ?? null
 
   const load = useCallback(async () => {
-    if (id === null || !state.settings.study_root) return
+    if (id === null || !root) return
     try {
       setFiles(await backend.homework(id))
     } catch (e) {
       setError(String(e))
     }
-  }, [id, state.settings.study_root])
+  }, [id, root])
   useEffect(() => {
     if (!open) return
     void load()
@@ -71,6 +73,7 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
   }, [hoverId, item])
 
   const courses = [...new Set([...state.courses, ...[...all, ...state.exams].map((x) => x.course)])]
+  if (state.active === null) return <p className="empty">假期里没有作业，新学期开始后再来</p>
   if (draft) {
     return (
       <AssignmentForm
@@ -195,7 +198,7 @@ function Detail(props: {
   onEdit: () => void
 }) {
   const { state, item, title, now, files, error, dragging, hoverArea, attempt } = props
-  const root = state.settings.study_root
+  const root = activeSem(state)?.folder
   const known = state.courses.some((c) => c.toLowerCase() === item.course.toLowerCase())
   const ready = root && (known || (files && files.questions.length + files.work.length > 0))
   return (
@@ -258,25 +261,6 @@ function Detail(props: {
         </>
       )}
     </>
-  )
-}
-
-function Files({ items, empty, attempt }: { items: Entry[]; empty: string; attempt: (work: Promise<void>) => void }) {
-  if (!items.length) return <p className="group dim px-3 py-5 text-center text-[13px]">{empty}</p>
-  return (
-    <div className="group">
-      {items.map((i) => {
-        const open = () => attempt(i.dir ? backend.studyReveal(i.path) : backend.studyOpen(i.path))
-        return (
-          <div key={i.path} className="row read-row" {...dragSource(() => backend.dragOut(i.path), fail(attempt), refresh(attempt))}>
-            {i.dir ? <Folder width={18} height={18} /> : <File width={18} height={18} />}
-            <button title={`${i.name}\n双击打开，按住可以拖出去`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
-              <span className="line">{i.name}</span>
-            </button>
-          </div>
-        )
-      })}
-    </div>
   )
 }
 

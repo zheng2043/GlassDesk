@@ -8,15 +8,18 @@ use crate::{
 use glassdesk_core::{
     drag_out::Kind,
     autohide::OpenedBy,
-    db::{Assignment, Exam, Term},
+    db::{Assignment, Exam},
     files::{self, Dropped, Entry},
     homework::{Area, Contents},
     names::{role_of, Role},
     notes::{Note, Saved},
+    school,
+    sem::{Place, School, Sem},
     study::{self, Course},
+    term::{Dates, Plan},
     win32,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -25,11 +28,34 @@ use std::{
 use tauri::{AppHandle, State};
 use tauri_plugin_autostart::ManagerExt;
 
+/// 现在的学习文件夹看着就在一个学校文件夹里
+#[derive(Serialize)]
+pub struct Fit {
+    root: PathBuf,
+    year: u32,
+    num: u32,
+}
+
+fn now() -> chrono::NaiveDateTime {
+    chrono::Local::now().naive_local()
+}
+
+fn place(store: &Store) -> Result<Place, String> {
+    store.db().place(now())
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
     settings: BTreeMap<String, String>,
-    term: Option<Term>,
+    /// 现在的学期；假期里是刚结束的那个
+    sem: Sem,
+    /// 已经添加、还没开学的
+    next: Option<Sem>,
+    /// 学习、待办和作业用哪一个，假期里为空
+    active: Option<i64>,
+    school: Option<School>,
+    fit: Option<Fit>,
     shortcuts: Vec<Binding>,
     autostart: bool,
     exams: Vec<Exam>,
@@ -41,15 +67,22 @@ pub struct AppState {
 
 #[tauri::command]
 pub fn app_state(app: AppHandle, store: State<Store>) -> Result<AppState, String> {
-    let (settings, term, exams, assignments) = {
+    let (settings, place, school, fit, exams, assignments) = {
         let db = store.db();
-        (db.settings()?, db.term()?, db.exams()?, db.assignments()?)
+        let place = db.place(now())?;
+        let fit = db.school_fit(&place).map(|(root, year, num)| Fit { root, year, num });
+        let assignments = place.active.map(|id| db.assignments(id)).transpose()?.unwrap_or_default();
+        (db.settings()?, place.clone(), db.school(), fit, db.exams(place.exams_in())?, assignments)
     };
-    let courses = settings.get("study_root").map(|r| study::course_names(Path::new(r))).unwrap_or_default();
+    let courses = place.active().and_then(|s| s.folder.as_ref()).map(|r| study::course_names(Path::new(r))).unwrap_or_default();
     Ok(AppState {
         courses,
         settings,
-        term,
+        sem: place.sem,
+        next: place.next,
+        active: place.active,
+        school,
+        fit,
         shortcuts: shortcuts::list(&app),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         exams,
@@ -70,6 +103,9 @@ pub fn set_setting(
     if key.starts_with("shortcut.") {
         return Err("快捷键要用 set_shortcut 修改".into());
     }
+    if key.starts_with("sem_") || key == "school_root" || key == "school_sems" {
+        return Err("学期和学校文件夹要在各自的页面修改".into());
+    }
     store.db().set(&key, &value)?;
     match key.as_str() {
         "edge" | "pill_pos" => dock.relayout(),
@@ -82,9 +118,91 @@ pub fn set_setting(
     Ok(())
 }
 
+/// 只算日期，不保存。填的时候边改边看。
 #[tauri::command]
-pub fn save_term(store: State<Store>, dock: State<Arc<Dock>>, term: Option<Term>) -> Result<(), String> {
-    store.db().save_term(term.as_ref())?;
+pub fn sem_dates(plan: Plan) -> Result<Dates, String> {
+    plan.dates()
+}
+
+#[tauri::command]
+pub fn sem_save(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, id: i64, plan: Option<Plan>) -> Result<(), String> {
+    store.db().save_plan(id, plan.as_ref())?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+/// 新学期在哪里：按学年管理时是第几年第几个学期，否则是选好的文件夹。
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum At {
+    School { year: u32, num: u32 },
+    Folder { folder: PathBuf },
+}
+
+#[tauri::command(async)]
+pub fn sem_add(store: State<'_, Store>, dock: State<'_, Arc<Dock>>, notices: State<'_, Notices>, at: At, plan: Plan) -> Result<(), String> {
+    plan.dates()?;
+    let school = store.db().school();
+    let (which, folder) = match (at, school) {
+        (At::School { year, num }, Some(s)) => {
+            let root = Path::new(&s.root);
+            school::create(root, &s.sems)?;
+            (Some((year, num)), school::find(root, year, num).ok_or("学校文件夹里没有这个学期，先在设置里改年数")?)
+        }
+        (At::School { .. }, None) => return Err("还没有选学校文件夹".into()),
+        (At::Folder { folder }, _) if folder.is_dir() => (None, folder),
+        (At::Folder { .. }, _) => return Err("找不到这个文件夹".into()),
+    };
+    store.db().add_sem(which, &folder, &plan, now())?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn sem_cancel(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>) -> Result<(), String> {
+    store.db().cancel_next()?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn sem_list(store: State<'_, Store>) -> Result<Vec<Sem>, String> {
+    store.db().all_sems(now())
+}
+
+#[tauri::command(async)]
+pub fn school_scan(root: PathBuf) -> Result<Vec<school::Year>, String> {
+    school::scan(&root)
+}
+
+#[tauri::command(async)]
+pub fn school_missing(root: PathBuf, sems: Vec<u32>) -> Result<Vec<String>, String> {
+    school::missing(&root, &sems)
+}
+
+#[tauri::command(async)]
+pub fn school_save(
+    store: State<'_, Store>,
+    dock: State<'_, Arc<Dock>>,
+    notices: State<'_, Notices>,
+    root: PathBuf,
+    sems: Vec<u32>,
+    year: u32,
+    num: u32,
+) -> Result<(), String> {
+    store.db().save_school(&root, &sems, year, num, now())?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+/// 不按学年管理时，选一个普通的课程文件夹。
+#[tauri::command]
+pub fn set_study_root(store: State<Store>, dock: State<Arc<Dock>>, path: String) -> Result<(), String> {
+    store.db().set_study_root(&path, now())?;
     dock.notify();
     Ok(())
 }
@@ -142,7 +260,11 @@ pub fn panel_pin(dock: State<Arc<Dock>>, on: bool) {
 
 #[tauri::command]
 pub fn save_exam(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, exam: Exam) -> Result<(), String> {
-    store.db().save_exam(&exam)?;
+    {
+        let db = store.db();
+        let sem = db.place(now())?.exams_in();
+        db.save_exam(&exam, sem)?;
+    }
     notices.changed();
     dock.notify();
     Ok(())
@@ -158,7 +280,11 @@ pub fn delete_exam(store: State<Store>, dock: State<Arc<Dock>>, notices: State<N
 
 #[tauri::command]
 pub fn save_assignment(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, assignment: Assignment) -> Result<(), String> {
-    store.db().save_assignment(&assignment)?;
+    {
+        let db = store.db();
+        let sem = db.place(now())?.active.ok_or("现在是假期，添加新学期后才能加作业")?;
+        db.save_assignment(&assignment, sem)?;
+    }
     notices.changed();
     dock.notify();
     Ok(())
@@ -244,7 +370,7 @@ pub fn workspace_folder(store: State<'_, Store>, path: PathBuf) -> Result<Vec<En
 /// 把工作台或课程里的一个文件拖出面板，松手后才返回。
 #[tauri::command(async)]
 pub fn file_drag(store: State<'_, Store>, dock: State<'_, Arc<Dock>>, path: PathBuf) -> Result<(), String> {
-    let path = inside(&study_root(&store)?, Some(&path)).or_else(|_| inside(&workspace(&store)?, Some(&path)))?;
+    let path = in_study(&store, &path).or_else(|_| inside(&workspace(&store)?, Some(&path)))?;
     dock.drag_out(path, Kind::File)
 }
 
@@ -329,13 +455,18 @@ pub fn workspace_drop(
     put_all(&store, paths.into_iter().map(|p| (p, dir.clone())).collect(), copy, |_| String::new())
 }
 
+/// 现在的学期的课程文件夹。
 fn study_root(store: &Store) -> Result<PathBuf, String> {
-    let root = PathBuf::from(store.db().get("study_root").ok_or("还没有选择学习文件夹")?);
-    if root.is_dir() {
-        Ok(root)
-    } else {
-        Err("找不到学习文件夹，可能被移动或改名了".into())
-    }
+    let id = place(store)?.active.ok_or("现在是假期，还没有新学期")?;
+    store.db().sem_folder(id)
+}
+
+/// `path` 必须在某个学期的课程文件夹里，以前的学期也算。
+fn in_study(store: &Store, path: &Path) -> Result<PathBuf, String> {
+    let folders = store.db().all_folders()?;
+    folders.iter().find_map(|root| inside(root, Some(path)).ok()).ok_or_else(|| {
+        if path.exists() { "它不在学习文件夹里".into() } else { "找不到它，可能刚被移走了".into() }
+    })
 }
 
 #[derive(Serialize)]
@@ -345,8 +476,11 @@ pub struct Study {
 }
 
 #[tauri::command(async)]
-pub fn study_list(store: State<'_, Store>) -> Result<Study, String> {
-    let root = study_root(&store)?;
+pub fn study_list(store: State<'_, Store>, sem: Option<i64>) -> Result<Study, String> {
+    let root = match sem {
+        Some(id) => store.db().sem_folder(id)?,
+        None => study_root(&store)?,
+    };
     let courses = store.db().study(&root)?;
     Ok(Study { courses })
 }
@@ -354,7 +488,7 @@ pub fn study_list(store: State<'_, Store>) -> Result<Study, String> {
 /// 能直接打开的只有文档；程序和脚本改成在文件夹里显示，免得点错就运行了。
 #[tauri::command(async)]
 pub fn study_open(store: State<'_, Store>, path: PathBuf) -> Result<(), String> {
-    let path = inside(&study_root(&store)?, Some(&path))?;
+    let path = in_study(&store, &path)?;
     let ext = path.extension().unwrap_or_default().to_ascii_lowercase();
     const RUNS: &[&str] = &[
         "exe", "com", "scr", "msi", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "lnk", "url", "reg", "jar",
@@ -370,7 +504,10 @@ pub fn study_open(store: State<'_, Store>, path: PathBuf) -> Result<(), String> 
 
 #[tauri::command(async)]
 pub fn study_reveal(store: State<'_, Store>, path: Option<PathBuf>) -> Result<(), String> {
-    let path = inside(&study_root(&store)?, path.as_deref())?;
+    let path = match path {
+        Some(p) => in_study(&store, &p)?,
+        None => study_root(&store)?,
+    };
     win32::reveal(&path).map_err(|e| e.to_string())
 }
 
@@ -417,7 +554,7 @@ pub fn study_create(
 }
 
 fn course(store: &Store, id: i64) -> Result<Course, String> {
-    let root = study_root(store)?;
+    let root = store.db().folder_of_course(id)?;
     let all = store.db().study(&root)?;
     all.into_iter().find(|c| c.id == id).ok_or("找不到这门课，可能刚被移走了".into())
 }
@@ -458,27 +595,27 @@ pub fn study_drop(
 
 #[tauri::command(async)]
 pub fn note_read(store: State<'_, Store>, id: i64) -> Result<Option<Note>, String> {
-    let root = study_root(&store)?;
+    let root = store.db().folder_of_file(id)?;
     store.db().note(&root, id)
 }
 
 /// `stamp` 是上次读到或存下时的样子，对不上说明文件在别处改过，会另存一份。
 #[tauri::command(async)]
 pub fn note_save(store: State<'_, Store>, id: i64, text: String, stamp: Option<String>) -> Result<Saved, String> {
-    let root = study_root(&store)?;
+    let root = store.db().folder_of_file(id)?;
     store.db().save_note(&root, id, &text, stamp.as_deref())
 }
 
 #[tauri::command(async)]
 pub fn note_clear(store: State<'_, Store>, id: i64) -> Result<(), String> {
-    let root = study_root(&store)?;
+    let root = store.db().folder_of_file(id)?;
     store.db().clear_note(&root, id)
 }
 
 /// 放进回收站。`file` 是笔记文件的编号。
 #[tauri::command(async)]
 pub fn note_delete(store: State<'_, Store>, file: i64) -> Result<(), String> {
-    let root = study_root(&store)?;
+    let root = store.db().folder_of_file(file)?;
     store.db().delete_note(&root, file)
 }
 
@@ -488,11 +625,18 @@ pub fn note_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, copy: bo
     if paths.iter().any(|p| p.is_dir()) {
         return Err("笔记只能放文件，不能放文件夹".into());
     }
-    let root = study_root(&store)?;
+    let root = store.db().folder_of_file(id)?;
     let dir = ensure(store.db().note_dir(&root, id)?)?;
     let (said, there) = put_each(&store, paths.into_iter().map(|p| (p, dir.clone())).collect(), copy, |_| "笔记".into())?;
     store.db().attach(&root, id, &there, false)?;
     Ok(said)
+}
+
+/// 看以前学期或作业里的文件夹里面有什么。
+#[tauri::command(async)]
+pub fn study_folder(store: State<'_, Store>, path: PathBuf) -> Result<Vec<Entry>, String> {
+    let dir = in_study(&store, &path)?;
+    files::list(&dir).map_err(|e| format!("读不了这个文件夹：{e}"))
 }
 
 #[tauri::command(async)]

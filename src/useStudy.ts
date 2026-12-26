@@ -6,14 +6,14 @@ type Attempt = (work: Promise<void>) => void
 export const refresh = (attempt: Attempt) => () => attempt(Promise.resolve())
 export const fail = (attempt: Attempt) => (e: unknown) => attempt(Promise.reject(e))
 
-/** 读取课程。展开时读一次，之后每几秒看一眼，在资源管理器里的改动也会出现。 */
-export function useStudy(root: string | undefined, open: boolean) {
+/** 读取课程。`sem` 是正在看的旧学期，不给就是现在的。展开时读一次，之后每几秒看一眼，在资源管理器里的改动也会出现。 */
+export function useStudy(root: string | null | undefined, open: boolean, sem?: number) {
   const [data, setData] = useState<Study | null>(null)
   const [error, setError] = useState('')
   const load = useCallback(async () => {
     if (!root) return null
     try {
-      const next = await backend.study()
+      const next = await backend.study(sem)
       setData(next)
       setError('')
       return next
@@ -22,7 +22,7 @@ export function useStudy(root: string | undefined, open: boolean) {
       setError(String(e))
       return null
     }
-  }, [root])
+  }, [root, sem])
   useEffect(() => {
     if (!open) return
     void load()
