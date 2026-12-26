@@ -1,0 +1,5 @@
+# 换行统一用 LF，在 Windows 上提交时不会一直提示
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

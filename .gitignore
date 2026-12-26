@@ -1,0 +1,19 @@
+# 依赖和编译结果
+node_modules
+dist
+target
+src-tauri/gen
+
+# exe 放在 GitHub 的 Releases，不放进仓库
+*.exe
+*.dll
+*.zip
+
+# 本机的东西
+*.log
+*.local
+.env*
+.vscode
+.idea
+.DS_Store
+Thumbs.db

@@ -1,0 +1,52 @@
+[workspace]
+members = ["crates/core"]
+
+[package]
+name = "glassdesk"
+version = "0.14.0"
+edition = "2021"
+rust-version = "1.92"
+license = "MIT"
+authors = ["WJ"]
+description = "GlassDesk：贴边收起的毛玻璃学习与游戏面板"
+
+[lib]
+name = "glassdesk_lib"
+crate-type = ["rlib"]
+
+[features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["glassdesk-core/bundled-sqlite"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+glassdesk-core = { path = "crates/core", default-features = false }
+webview2-com = "0.39"
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
+  "Win32_System_LibraryLoader",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+base64 = "0.22"
+png = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

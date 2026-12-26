@@ -1,0 +1,29 @@
+import { useCallback, useEffect, useState } from 'react'
+import { backend, type Study } from './backend'
+
+/** 读取课程。展开时读一次，之后每几秒看一眼，在资源管理器里的改动也会出现。 */
+export function useStudy(root: string | undefined, open: boolean) {
+  const [data, setData] = useState<Study | null>(null)
+  const [error, setError] = useState('')
+  const load = useCallback(async () => {
+    if (!root) return null
+    try {
+      const next = await backend.study()
+      setData(next)
+      setError('')
+      return next
+    } catch (e) {
+      setData(null)
+      setError(String(e))
+      return null
+    }
+  }, [root])
+  useEffect(() => {
+    if (!open) return
+    void load()
+    const t = setInterval(load, 4000)
+    return () => clearInterval(t)
+  }, [load, open])
+  const attempt = useCallback((work: Promise<void>) => void work.then(load, (e) => setError(String(e))), [load])
+  return { data, error, load, attempt }
+}

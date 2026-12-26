@@ -1,0 +1,475 @@
+import type { AiReport, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
+
+export function mock(): Backend {
+  const q = new URLSearchParams(location.search)
+  const state: AppState = {
+    settings: q.has('new') ? {} : { onboarded: '1', edge: q.get('edge') ?? 'right', theme: q.get('theme') ?? 'auto' },
+    term: q.has('new')
+      ? null
+      : {
+          start_date: '2026-11-16',
+          end_date: '2027-03-12',
+          breaks: [{ label: 'Recess Week', start_date: '2027-01-04', end_date: '2027-01-10', counts_as_week: false }],
+        },
+    shortcuts: [
+      { id: 'toggle', keys: 'Ctrl+Alt+Space', ok: true },
+      { id: 'study', keys: 'Ctrl+Alt+S', ok: true },
+      { id: 'games', keys: 'Ctrl+Alt+G', ok: !q.has('conflict') },
+      { id: 'claude', keys: 'Ctrl+Alt+C', ok: true },
+    ],
+    autostart: false,
+    exams: q.has('new') || q.has('noexam')
+      ? []
+      : [
+          { id: 1, course: '概率论', kind: (q.get('kind') ?? 'quiz') as ExamKind, date: '2026-12-29', time: '10:00', location: '', note: '' },
+          { id: 2, course: '数据结构', kind: 'midterm', date: '2027-01-08', time: '14:00', location: '阶梯教室 3', note: '第 1 到 6 章' },
+          { id: 3, course: '线性代数', kind: 'final', date: '2027-01-20', time: null, location: '', note: '' },
+          { id: 4, course: '概率论', kind: 'test', date: '2026-12-01', time: '10:00', location: '301', note: '' },
+        ],
+    assignments: q.has('new') || q.has('noass')
+      ? []
+      : [
+          { id: 5, course: '操作系统', name: 'Assignment 1', due_date: '2026-11-20', due_time: null, kind: 'individual', note: '', submitted: true },
+          { id: 1, course: '数据结构', name: 'Assignment 2', due_date: '2026-12-26', due_time: '18:00', kind: 'individual', note: '交到 Canvas，PDF 格式', submitted: false },
+          { id: 2, course: '概率论', name: '', due_date: '2026-12-30', due_time: null, kind: 'group', note: '', submitted: false },
+          { id: 3, course: '概率论', name: '', due_date: '2026-12-30', due_time: null, kind: 'individual', note: '', submitted: false },
+          { id: 4, course: '线性代数', name: 'Problem Set 3', due_date: '2027-01-15', due_time: null, kind: 'individual', note: '', submitted: false },
+          { id: 6, course: '操作系统', name: 'Project', due_date: null, due_time: null, kind: 'group', note: '', submitted: false },
+        ],
+    courses: q.has('new') ? [] : ['数据结构', '概率论', '操作系统', '线性代数'],
+    health: { glass: '玻璃 14 ms，亮度 12–168，系统透明效果开', seeThrough: true, scale: 1 },
+    windowsBuild: 26100,
+    webview: '143.0.0.0',
+    version: '0.14.0',
+  }
+  if (!q.has('new') && !q.has('nows')) state.settings.workspace_root = 'D:\\code'
+  const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))
+  if (!q.has('new') && !q.has('nostudy')) state.settings.study_root = 'D:\\课程\\Year 2'
+  let nextId = 1
+  const item = (course: string, folder: string, name: string, role: Role, read = false, dir = false): Item => ({
+    id: ['chapter', 'tutorial', 'lab', 'note'].includes(role) ? nextId++ : null, name, path: ['D:', course, folder, name].filter(Boolean).join('\\'), role, folder, dir, read, link: null, note_of: [], typed: false, preview: null,
+  })
+  const practice = (course: string, folder: string, name: string, role: Role, how: Link['how'], chapters: number[], read = false): Item => ({ ...item(course, folder, name, role, read), link: { how, chapters } })
+  const none = { offsets: { tutorial: 0, lab: 0 }, offer: null }
+  const lectures = (course: string, n: number, read: number, name = 'lecture') =>
+    Array.from({ length: n }, (_, i) => item(course, 'Lectures', `${name}${i + 1}.pdf`, 'chapter', i < read))
+  const study: Study = {
+    canUndo: false,
+    courses: [
+      { ...none, id: 1, name: '数据结构', path: 'D:\\数据结构', folders: [['Assignments', 'assignment'], ['Lectures', 'chapter'], ['Past papers', 'extra'], ['Tutorials', 'tutorial']],
+        items: [...lectures('数据结构', 5, 3), practice('数据结构', 'Tutorials', 'Tut1.pdf', 'tutorial', 'auto', [1], true), practice('数据结构', 'Tutorials', 'Tut2.pdf', 'tutorial', 'auto', [2]), practice('数据结构', 'Tutorials', 'Tut3.pdf', 'tutorial', 'auto', [3]), practice('数据结构', 'Tutorials', 'Tut4.pdf', 'tutorial', 'auto', [4]), item('数据结构', 'Assignments', 'A2', 'assignment', false, true), item('数据结构', 'Past papers', '2025 final.pdf', 'extra'), item('数据结构', '', 'syllabus.pdf', 'extra')] },
+      { ...none, id: 2, name: '概率论', path: 'D:\\概率论', folders: [['Lectures', 'chapter'], ['Tutorials', 'tutorial']], offsets: { tutorial: 0, lab: 0 }, offer: q.has('offer') ? ['tutorial', 1] : null, items: [...lectures('概率论', 6, 6, 'week'), practice('概率论', 'Tutorials', '6.pdf', 'tutorial', 'guess', [15]), practice('概率论', 'Tutorials', 'Probability revision problems.pdf', 'tutorial', 'none', [])] },
+      { ...none, id: 3, name: '操作系统', path: 'D:\\操作系统', folders: [['Lectures', 'chapter'], ['Labs', 'lab'], ['Tutorials', 'tutorial']], items: [...lectures('操作系统', 8, 1, 'week'), practice('操作系统', 'Labs', 'Lab 1.pdf', 'lab', 'manual', []), practice('操作系统', 'Labs', 'Lab 2.pdf', 'lab', 'auto', [19, 20])] },
+      { ...none, id: 4, name: '线性代数', path: 'D:\\线性代数', folders: [], items: [] },
+    ],
+  }
+  const texts = new Map<number, { text: string; stamp: string }>()
+  const course1 = study.courses[0]
+  const addNote = (chapter: number, name: string, typed: boolean, preview: string | null = null) => {
+    const c = study.courses.find((c) => c.items.some((i) => i.id === chapter)) ?? course1
+    if (!c.folders.some(([, r]) => r === 'note')) c.folders.push(['Notes', 'note'])
+    c.items.push({ ...item(c.name, 'Notes', name, 'note'), note_of: chapter ? [chapter] : [], typed, preview })
+  }
+  if (!q.has('nonotes')) {
+    texts.set(1, { text: '复杂度：看最内层循环跑几次\n考试会让比较两个算法', stamp: '1' })
+    addNote(1, 'lecture1 notes.txt', true, '复杂度：看最内层循环跑几次')
+    addNote(1, '白板照片.jpg', false)
+    addNote(2, '链表总结.docx', false)
+    addNote(0, '公式表.pdf', false)
+  }
+  const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
+  const homework: Record<number, { questions: ReturnType<typeof doc>[]; work: ReturnType<typeof doc>[] }> = {
+    1: { questions: [doc('Assignment 2.pdf'), doc('starter code', true)], work: [doc('report.docx'), doc('solution.py')] },
+  }
+  const game = (id: number, name: string, total: number, more: Partial<Game> = {}): Game => ({ id, name, path: `D:\\Games\\${name}`, exe: null, icon: null, total, today: 0, last: 0, state: 'off', ...more })
+  const games = q.has('empty') ? [] : [
+    game(1, '雪线', 45_300, { last: 4200, today: 4200 }), game(2, '深渊回响', 162_000, { state: 'playing', today: 2640, last: 2640 }),
+    game(3, 'Arena Five', 0, { state: 'lost' }), game(4, '方块岛', 360_000, { last: 900 }), game(5, '山谷农场', 86_400, { last: 5400 }), game(6, '老弹珠台', 1500), game(7, '网页小游戏', 0),
+  ]
+  if (!q.has('new') && !q.has('nogames')) state.settings.games_root = 'D:\\Games'
+  let custom = ''
+  let canUndo = false
+  let copyKey = false
+  const drags = new Set<(e: FileDrag) => void>()
+  Object.assign(window, { drag: (e: FileDrag) => drags.forEach((f) => f(e)), ctrl: (on: boolean) => (copyKey = on) })
+  const closed = new Set<() => void>()
+  const ais = new Set<(e: AiReport) => void>()
+  let aiPage: HTMLElement | null = null
+  Object.assign(window, { google: () => ais.forEach((f) => f({ ai: state.settings.ai, state: 'google', message: '' })) })
+  if (q.get('ai')) state.settings.ai = q.get('ai')!
+  const listeners = new Set<() => void>()
+  const sections = new Set<(s: string | null) => void>()
+  Object.assign(window, { section: (s: string) => sections.forEach((f) => f(s)) })
+  const opened = new Set<(e: Opened) => void>()
+  const change = () => listeners.forEach((f) => f())
+  const log = (...a: unknown[]) => ((window as unknown as { calls: unknown[] }).calls ??= []).push(a)
+  document.documentElement.classList.add('preview')
+  const backdrop = (): Backdrop | null => {
+    if (q.get('glass') === 'solid' || state.settings.glass === 'solid') return null
+    const c = document.createElement('canvas')
+    c.width = innerWidth / 6
+    c.height = innerHeight / 6
+    const g = c.getContext('2d')!
+    const wall = document.getElementById('wall') as HTMLCanvasElement
+    g.drawImage(wall, 0, 0, c.width, c.height)
+    const s = document.createElement('canvas')
+    s.width = Math.ceil(c.width / 10)
+    s.height = Math.ceil(c.height / 10)
+    const t = s.getContext('2d')!
+    t.drawImage(c, 0, 0, s.width, s.height)
+    const px = t.getImageData(0, 0, s.width, s.height).data
+    const lum = Array.from({ length: px.length / 4 }, (_, i) => (px[i * 4] * 21 + px[i * 4 + 1] * 72 + px[i * 4 + 2] * 7) / 100)
+    return { image: c.toDataURL(), brightest: Math.max(...lum), darkest: Math.min(...lum) }
+  }
+  paintWall(q.get('wall') ?? 'ink')
+  const show = () => ({ section: q.get('page'), backdrop: backdrop() })
+  Object.assign(window, { openPanel: () => opened.forEach((f) => f(show())), closePanel: () => closed.forEach((f) => f()) })
+  return {
+    view: (q.get('view') as Backend['view']) ?? 'panel',
+    state: async () => structuredClone(state),
+    set: async (k, v) => {
+      log('set', k, v)
+      state.settings[k] = v
+      change()
+    },
+    saveTerm: async (t) => {
+      log('term', t)
+      if (t && t.end_date <= t.start_date) throw '学期结束日期要晚于开始日期'
+      state.term = t
+      change()
+    },
+    saveExam: async (e) => {
+      log('exam', e)
+      state.exams = [...state.exams.filter((x) => x.id !== e.id), { ...e, id: e.id ?? 99 }].sort((a, b) => a.date.localeCompare(b.date))
+      change()
+    },
+    deleteExam: async (id) => {
+      state.exams = state.exams.filter((x) => x.id !== id)
+      change()
+    },
+    saveAssignment: async (a) => {
+      log('assignment', a)
+      state.assignments = [...state.assignments.filter((x) => x.id !== a.id), { ...a, id: a.id ?? 99 }].sort((x, y) => (x.due_date ?? '9').localeCompare(y.due_date ?? '9'))
+      change()
+    },
+    submitAssignment: async (id, on) => {
+      state.assignments = state.assignments.map((a) => (a.id === id ? { ...a, submitted: on } : a))
+      change()
+    },
+    deleteAssignment: async (id) => {
+      state.assignments = state.assignments.filter((x) => x.id !== id)
+      change()
+    },
+    press: (section) => log('press', section),
+    bubble: async () => ({ exam: state.exams[Number(q.get('exam') ?? 1)], edge: q.get('edge') === 'left' ? 'left' : 'right', backdrop: backdrop() }),
+    bubbleDone: (open) => log('bubbleDone', open),
+    study: async () => structuredClone(study),
+    studyOpen: async (p) => void log('studyOpen', p),
+    studyReveal: async (p) => void log('studyReveal', p),
+    studyRead: async (id, on) => {
+      log('studyRead', id, on)
+      for (const c of study.courses) for (const i of c.items) if (i.id === id) i.read = on
+    },
+    studyLink: async (id, chapters) => {
+      log('studyLink', id, chapters)
+      for (const c of study.courses) for (const i of c.items) if (i.id === id) i.link = chapters ? { how: 'manual', chapters } : { how: 'none', chapters: [] }
+    },
+    studyReject: async (id, chapters) => {
+      log('studyReject', id, chapters)
+      for (const c of study.courses) for (const i of c.items) if (i.id === id) i.link = { how: 'none', chapters: [] }
+    },
+    studyOffset: async (id, role: Practice, by, on) => {
+      log('studyOffset', id, role, by, on)
+      const c = study.courses.find((c) => c.id === id)!
+      c.offer = null
+      if (on) c.offsets[role] = by
+    },
+    studyCreate: async (name, tutorial, lab) => {
+      log('studyCreate', name, tutorial, lab)
+      if (name.includes(':')) throw '课程名里不能有 :'
+      state.courses.push(name)
+      change()
+      study.courses.push({ ...none, id: 50, name, path: `D:\\${name}`, folders: [['Assignments', 'assignment'], ['Lectures', 'chapter'], ['Reference', 'extra'], ...(tutorial ? [['Tutorials', 'tutorial'] as [string, Role]] : []), ...(lab ? [['Labs', 'lab'] as [string, Role]] : [])], items: [] })
+    },
+    studyAddFolder: async (id, role) => {
+      log('studyAddFolder', id, role)
+      study.courses.find((c) => c.id === id)!.folders.push([role, role])
+    },
+    studyFolderRole: async (id, folder, role) => {
+      log('studyFolderRole', id, folder, role)
+      const c = study.courses.find((c) => c.id === id)!
+      c.folders = c.folders.map(([f, r]) => [f, f === folder ? role : r])
+      for (const i of c.items) if (i.folder === folder) i.role = role
+    },
+    studyDrop: async (paths, id, role, copy) => {
+      log('studyDrop', paths, id, role, copy)
+      study.canUndo = true
+      return '已移入 Lectures 1 项'
+    },
+    workspace: async () => ({ entries: q.has('empty') ? [] : entries, canUndo }),
+    reveal: async (p) => void log('reveal', p),
+    drop: async (paths, folder, copy) => {
+      log('drop', paths, folder, copy)
+      canUndo = true
+      return `已${copy ? '复制' : '移入'} ${paths.length} 项`
+    },
+    undoDrop: async () => {
+      canUndo = study.canUndo = false
+      return '已撤销 1 项'
+    },
+    noteRead: async (id) => structuredClone(texts.get(id) ?? null),
+    noteSave: async (id, text, stamp) => {
+      log('noteSave', id, text, stamp)
+      if (q.has('full')) throw '没存上：磁盘空间不足'
+      const next = `${Number(texts.get(id)?.stamp ?? 0) + 1}`
+      const old = study.courses.flatMap((c) => c.items).find((i) => i.typed && i.note_of.includes(id))
+      if (old) old.preview = text.split('\n')[0]
+      else addNote(id, 'notes.txt', true, text.split('\n')[0])
+      texts.set(id, { text, stamp: next })
+      return { stamp: next, message: null }
+    },
+    noteClear: async (id) => {
+      log('noteClear', id)
+      texts.delete(id)
+      for (const c of study.courses) c.items = c.items.filter((i) => !(i.typed && i.note_of.includes(id)))
+    },
+    noteDelete: async (file) => {
+      log('noteDelete', file)
+      for (const c of study.courses) c.items = c.items.filter((i) => i.id !== file)
+    },
+    noteDrop: async (paths, id, copy) => {
+      log('noteDrop', paths, id, copy)
+      study.canUndo = true
+      for (const p of paths) addNote(id, p.split('\\').pop()!, false)
+      return `已移入 笔记 ${paths.length} 项`
+    },
+    homework: async (id) => structuredClone(homework[id] ?? { questions: [], work: [] }),
+    homeworkReveal: async (id) => void log('homeworkReveal', id),
+    homeworkDrop: async (paths, id, area, copy) => {
+      log('homeworkDrop', paths, id, area, copy)
+      const list = ((homework[id] ??= { questions: [], work: [] })[area])
+      for (const p of paths) list.push(doc(p.split('\\').pop()!))
+      return `已移入 ${area === 'work' ? '我的作业' : '题目'} ${paths.length} 项`
+    },
+    games: async () => ({ games: structuredClone(games), today: q.has('empty') ? 0 : 5040, canUndo }),
+    pickPicture: async () => 'D:\\图\\cover.png',
+    gamePicture: async () => drawIcon('封面', 300, 200),
+    gameSetIcon: async (id, image) => {
+      log('gameSetIcon', id, image && image.slice(0, 22))
+      custom = image ?? ''
+      games.find((g) => g.id === id)!.icon = image && 'x.png'
+    },
+    gameIcon: async (id) => {
+      const g = games.find((g) => g.id === id)!
+      if (g.icon) return custom
+      if (id === 7) throw '没有图标'
+      return drawIcon(g.name, id === 6 ? 32 : 128)
+    },
+    gameStart: async (id) => {
+      log('gameStart', id)
+      if (q.has('nostart')) throw '启动不了：找不到指定的文件'
+      games.find((g) => g.id === id)!.state = 'starting'
+    },
+    gameAdd: async (paths, copy) => {
+      log('gameAdd', paths, copy)
+      canUndo = true
+      games.push(game(20, 'New', 0))
+      return `已添加 ${paths.length} 个游戏`
+    },
+    pickGame: async () => 'D:\\Games\\New\\New.exe',
+    gameReveal: async (id) => void log('gameReveal', id),
+    gameWindows: async () => [['Arena Five Client', 'ArenaFive.exe'], ['Discord', 'Discord.exe']],
+    gameExe: async (id, exe) => {
+      log('gameExe', id, exe)
+      Object.assign(games.find((g) => g.id === id)!, { exe, state: exe ? 'playing' : 'off' })
+    },
+    gameAdjust: async (id, minutes) => {
+      log('gameAdjust', id, minutes)
+      games.find((g) => g.id === id)!.total += minutes * 60
+    },
+    notifyBlocked: async () => q.has('blocked'),
+    notifyTest: async () => void log('notifyTest'),
+    aiShow: async (frame) => {
+      log('aiShow', frame)
+      if (!aiPage) setTimeout(() => ais.forEach((f) => f(q.has('offline') ? { ai: state.settings.ai, state: 'failed', message: '连不上 Claude，看看网络是不是断了' } : { ai: state.settings.ai, state: 'ready', message: '' })), 60)
+      if (q.has('offline')) return
+      aiPage ??= fakeChat()
+      aiPage.style.cssText += `;display:block;left:${frame.x}px;top:${frame.y}px;width:${frame.w}px;height:${frame.h}px;border-radius:${frame.r}px`
+    },
+    aiHide: () => {
+      log('aiHide')
+      if (aiPage) aiPage.style.display = 'none'
+    },
+    aiReload: async () => {
+      log('aiReload')
+      aiPage?.remove()
+      aiPage = null
+    },
+    aiWindow: async () => {
+      log('aiWindow')
+      if (q.has('noedge')) throw '这台电脑上没有找到 Microsoft Edge，ChatGPT 的小窗口要靠它打开'
+    },
+    wide: (on) => log('wide', on),
+    onAi: (f) => (ais.add(f), () => ais.delete(f)),
+    copyKeyDown: async () => copyKey,
+    opened: async () => show(),
+    folderExists: async (p) => !p.includes('missing'),
+    setShortcut: async (id, keys) => {
+      log('shortcut', id, keys)
+      if (keys === 'Ctrl+Alt+KeyX') throw '这个组合被别的程序占用了，换一个试试'
+      Object.assign(state.shortcuts.find((s) => s.id === id)!, { keys, ok: true })
+      change()
+    },
+    setAutostart: async (on) => {
+      state.autostart = on
+      change()
+    },
+    pickFolder: async () => 'D:\\课程\\Year 1',
+    openPanel: (f) => log('open', f),
+    closePanel: () => log('close'),
+    hold: (on) => log('hold', on),
+    pin: (on) => log('pin', on),
+    onChange: (f) => (listeners.add(f), () => listeners.delete(f)),
+    onOpened: (f) => (opened.add(f), () => opened.delete(f)),
+    onSection: (f) => (sections.add(f), () => sections.delete(f)),
+    onBackdrop: () => () => {},
+    onClosed: (f) => (closed.add(f), () => closed.delete(f)),
+    onFileDrag: (f) => (drags.add(f), () => drags.delete(f)),
+  }
+}
+
+/** 真的网页由后台放上去，预览里放一个样子差不多的 */
+function fakeChat(): HTMLElement {
+  const el = document.createElement('div')
+  el.id = 'fake-chat'
+  el.style.cssText = 'position:fixed;z-index:9;box-sizing:border-box;padding:18px;background:#fff;color:#222;font:14px sans-serif'
+  el.innerHTML = '<textarea aria-label="假的对话" style="position:absolute;left:18px;right:18px;bottom:18px;height:70px;border:1px solid #ccc;border-radius:14px;padding:12px" placeholder="这里是网页自己的样子"></textarea><b>（示意）AI 网站的页面</b>'
+  document.body.append(el)
+  return el
+}
+
+/** 预览用的图标都是现画的，不是真实游戏的 */
+function drawIcon(name: string, w: number, h = w): string {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const g = c.getContext('2d')!
+  g.scale(w / 128, h / 128)
+  const fill = (from: string, to: string) => {
+    const l = g.createLinearGradient(0, 0, 0, 128)
+    l.addColorStop(0, from)
+    l.addColorStop(1, to)
+    g.fillStyle = l
+  }
+  const shape = (...p: number[]) => {
+    g.beginPath()
+    for (let i = 0; i < p.length; i += 2) g.lineTo(p[i], p[i + 1])
+    g.fill()
+  }
+  const disc = (x: number, y: number, r: number, colour: string) => {
+    g.fillStyle = colour
+    g.beginPath()
+    g.arc(x, y, r, 0, 7)
+    g.fill()
+  }
+  const tile = (from: string, to: string) => {
+    fill(from, to)
+    g.beginPath()
+    g.roundRect(4, 4, 120, 120, 26)
+    g.fill()
+    g.clip()
+  }
+  if (name === '雪线') {
+    tile('#1c2a5e', '#e88fb0')
+    disc(92, 34, 11, '#fff3cf')
+    fill('#6f86c9', '#2f3f7d')
+    shape(-10, 128, 46, 44, 100, 128)
+    fill('#4d63ab', '#202c60')
+    shape(40, 128, 92, 62, 140, 128)
+    g.fillStyle = '#f4f8ff'
+    shape(46, 44, 31, 67, 41, 63, 48, 73, 56, 62, 63, 70)
+    shape(92, 62, 79, 80, 89, 77, 95, 85, 105, 79)
+  } else if (name === '深渊回响') {
+    tile('#3a0d1f', '#0b0610')
+    const glow = g.createRadialGradient(64, 70, 4, 64, 70, 60)
+    glow.addColorStop(0, '#ff7a3c')
+    glow.addColorStop(1, 'transparent')
+    g.fillStyle = glow
+    g.fillRect(0, 0, 128, 128)
+    g.translate(64, 64)
+    g.rotate(0.7)
+    fill('#ffffff', '#b8c4d8')
+    shape(0, -52, 8, -40, 8, 18, -8, 18, -8, -40)
+    g.fillStyle = '#e9b94f'
+    g.fillRect(-22, 18, 44, 8)
+    g.fillStyle = '#6b3a1c'
+    g.fillRect(-5, 26, 10, 20)
+    disc(0, 49, 7, '#e9b94f')
+  } else if (name === 'Arena Five') {
+    fill('#f7d679', '#a8741f')
+    shape(64, 4, 118, 24, 108, 88, 64, 124, 20, 88, 10, 24)
+    fill('#1d4a78', '#0a1d38')
+    shape(64, 15, 107, 31, 98, 82, 64, 111, 30, 82, 21, 31)
+    fill('#fff0b8', '#d99b34')
+    shape(...Array.from({ length: 10 }, (_, i) => [64 + Math.sin((i * Math.PI) / 5) * (i % 2 ? 12 : 30), 60 - Math.cos((i * Math.PI) / 5) * (i % 2 ? 12 : 30)]).flat())
+  } else if (name === '方块岛') {
+    fill('#8fdc5a', '#4fa62e')
+    shape(64, 8, 118, 36, 64, 64, 10, 36)
+    fill('#4a8fd0', '#2c5f96')
+    shape(10, 36, 64, 64, 64, 122, 10, 94)
+    fill('#86562c', '#4d2d15')
+    shape(118, 36, 64, 64, 64, 122, 118, 94)
+    g.fillStyle = '#a9e4ff'
+    shape(10, 36, 64, 64, 118, 36, 118, 48, 100, 56, 92, 52, 78, 68, 64, 76, 50, 67, 38, 62, 28, 54, 10, 48)
+  } else if (name === '山谷农场') {
+    tile('#7cc9f5', '#ffe9a8')
+    disc(98, 32, 14, '#ffd23f')
+    g.fillStyle = '#5fb04a'
+    g.fillRect(0, 88, 128, 40)
+    g.fillStyle = '#8a5a30'
+    for (const y of [98, 112]) g.fillRect(0, y, 128, 6)
+    g.fillStyle = '#c9392f'
+    shape(24, 92, 24, 58, 48, 38, 72, 58, 72, 92)
+    g.fillStyle = '#fff'
+    g.fillRect(40, 68, 16, 24)
+    g.fillStyle = '#7a1f19'
+    shape(18, 60, 48, 32, 78, 60, 72, 63, 48, 41, 24, 63)
+  } else if (name === '老弹珠台') {
+    g.fillStyle = '#c0c0c0'
+    g.fillRect(8, 8, 112, 112)
+    g.fillStyle = '#000080'
+    g.fillRect(16, 16, 96, 96)
+    disc(48, 44, 16, '#ff0000')
+    disc(84, 60, 12, '#ffff00')
+    disc(56, 86, 10, '#ffffff')
+  } else {
+    g.fillStyle = '#26324f'
+    g.fillRect(0, 0, 128, 128)
+    disc(64, 64, 34, '#f0a33c')
+    disc(76, 56, 30, '#26324f')
+  }
+  return c.toDataURL()
+}
+
+/** 画一张假桌面：ink 是黑白水墨，bright 是大片白，color 是彩色 */
+function paintWall(kind: string) {
+  const c = document.createElement('canvas')
+  c.id = 'wall'
+  c.width = innerWidth
+  c.height = innerHeight
+  c.style.cssText = 'position:fixed;inset:0;z-index:-1'
+  const g = c.getContext('2d')!
+  g.fillStyle = kind === 'bright' ? '#f4f6fa' : kind === 'spring' ? '#cfe6ff' : kind === 'color' ? '#1b2f6b' : '#050505'
+  g.fillRect(0, 0, c.width, c.height)
+  g.filter = 'blur(14px)'
+  const colours = { ink: ['#e8e8e8', '#8c8c8c', '#c4c4c4'], bright: ['#dfe6f2', '#ffffff', '#c9d6ea'], spring: ['#ffb3a0', '#fff3c4', '#8fe0c8'], color: ['#f0803c', '#e2508f', '#3cb4d8'] }[kind]!
+  for (let i = 0; i < 6; i++) {
+    g.strokeStyle = colours[i % 3]
+    g.lineWidth = 40 + ((i * 37) % 60)
+    g.beginPath()
+    g.moveTo(-60, i * 170 - 60)
+    g.bezierCurveTo(c.width * 0.4, i * 120 + 200, c.width * 0.5, i * 190 - 160, c.width + 80, i * 150 + 40)
+    g.stroke()
+  }
+  document.body.append(c)
+}
