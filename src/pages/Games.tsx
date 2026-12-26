@@ -89,7 +89,7 @@ export function Games({ state, open }: { state: AppState; open: boolean }) {
           打开文件夹
         </button>
       </div>
-      <p className="note !pt-0">把快捷方式或 .exe 拖进来就能添加。按住图标往外拖，会在那里放一个快捷方式，这里的游戏和时长都还在。</p>
+      <p className="note hint !pt-0">把快捷方式或 .exe 拖进来就能添加。按住图标往外拖，会在那里放一个快捷方式，这里的游戏和时长都还在。</p>
       <DropBar drop={drop} verb="添加到游戏" />
     </div>
   )

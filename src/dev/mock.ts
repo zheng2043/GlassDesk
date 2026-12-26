@@ -56,7 +56,7 @@ export function mock(): Backend {
           { id: 6, course: '操作系统', name: 'Project', due_date: null, due_time: null, kind: 'group', note: '', submitted: false },
         ],
     courses: q.has('new') ? [] : ['数据结构', '概率论', '操作系统', '线性代数'],
-    version: '0.17.0',
+    version: '0.17.1',
   }
   if (when === 'holiday' || when === 'over' || when === 'waiting') state.exams = state.assignments = []
   const found: SchoolYear[] = [{ n: 1, name: 'Year 1', sems: [{ n: 1, name: 'sem1' }, { n: 2, name: 'sem2' }] }, { n: 2, name: 'Year 2', sems: [{ n: 1, name: 'sem1' }] }]

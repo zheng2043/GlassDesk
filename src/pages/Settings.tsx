@@ -48,6 +48,10 @@ export function Settings({ state, onAi, onSem, onSchool }: { state: AppState; on
         <Choice label="背景" value={get('glass', 'auto')} options={{ auto: '玻璃', solid: '纯色' }} onChange={(v) => backend.set('glass', v)} />
         {get('glass', 'auto') === 'auto' && <Slider label="通透" setting="clarity" value={Number(get('clarity', '0.8'))} />}
         <Choice label="主题" value={get('theme', 'auto')} options={{ auto: '自动', light: '浅色', dark: '深色' }} onChange={(v) => backend.set('theme', v)} />
+        <label className="row" title="每页下面教怎么用的小字">
+          <span>用户指引提示</span>
+          <input type="checkbox" className="switch" checked={get('hints', 'on') === 'on'} onChange={(e) => void backend.set('hints', e.target.checked ? 'on' : 'off')} />
+        </label>
       </Group>
       <Group title="提醒" note="每场考试一天最多一次，全屏时不弹。">
         <label className="row">
@@ -160,7 +164,7 @@ function Group({ title, note, children }: { title: string; note?: string; childr
     <section>
       <h2>{title}</h2>
       <div className="group">{children}</div>
-      {note && <p className="note">{note}</p>}
+      {note && <p className="note hint">{note}</p>}
     </section>
   )
 }

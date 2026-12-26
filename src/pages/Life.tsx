@@ -49,7 +49,7 @@ export function Life({ state, open }: { state: AppState; open: boolean }) {
           <button className="chip yes" disabled={!name.trim()}>新建</button>
         </form>
       )}
-      <p className="note !pt-0">把快捷方式或 .exe 拖到分组里，就放进了那个分组的文件夹；在文件夹里直接放也一样。按住图标往外拖，会在那里放一个快捷方式，这里的还在。</p>
+      <p className="note hint !pt-0">把快捷方式或 .exe 拖到分组里，就放进了那个分组的文件夹；在文件夹里直接放也一样。按住图标往外拖，会在那里放一个快捷方式，这里的还在。</p>
       <DropBar drop={drop} verb={`添加到${over?.name}，桌面上的图标不会动`} />
     </div>
   )

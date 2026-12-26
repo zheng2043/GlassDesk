@@ -316,7 +316,7 @@ function CourseView(props: { course: Course; dragging: boolean; hoverRole?: stri
                   </label>
                 ))}
               </div>
-              <p className="note pb-3">待办按这个编号判断读完哪份课件后可以做。</p>
+              <p className="note hint pb-3">待办按这个编号判断读完哪份课件后可以做。</p>
             </>
           )}
           {course.folders.length > 0 && <div className="group">
@@ -329,7 +329,7 @@ function CourseView(props: { course: Course; dragging: boolean; hoverRole?: stri
               </label>
             ))}
           </div>}
-          {course.folders.length > 0 && <p className="note">文件夹认错了就在这里改，不会动里面的文件。</p>}
+          {course.folders.length > 0 && <p className="note hint">文件夹认错了就在这里改，不会动里面的文件。</p>}
         </details>
       )}
     </>

@@ -116,7 +116,7 @@ export function Panel() {
 
   return (
     <div className="stage" data-open={open || undefined} data-edge={edge}>
-      <main className="panel" style={glassStyle(backdrop, isDark, Number(state.settings.clarity ?? 0.8)) as CSSProperties}>
+      <main className="panel" data-hints={state.settings.hints} style={glassStyle(backdrop, isDark, Number(state.settings.clarity ?? 0.8)) as CSSProperties}>
         <div className="glass" data-solid={!backdrop || undefined} aria-hidden>
           <div className="glass-view" />
           <div className="glass-lens" />

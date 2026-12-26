@@ -57,7 +57,7 @@ export function MemoForm({ memo, onClose }: { memo: Memo; onClose: () => void })
           <input type="time" value={m.time ?? ''} onChange={(e) => setM({ ...m, time: e.target.value || null })} />
         </label>
       </div>
-      <p className="note !pt-0">时间可以不填。到期前会显示在考试提醒上面，过了就自己消失。</p>
+      <p className="note hint !pt-0">时间可以不填。到期前会显示在考试提醒上面，过了就自己消失。</p>
       {error && <p className="warn px-1" role="alert">{error}</p>}
       <div className="flex gap-2">
         {memo.id !== null && (

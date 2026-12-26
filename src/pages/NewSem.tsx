@@ -89,7 +89,7 @@ export function NewSem({ state, onDone, onBack }: { state: AppState; onDone: () 
       <button className="primary" disabled={!dates || busy || (!at && !folder)} onClick={save}>
         {at ? `添加 Year ${at.year} · sem${at.num}` : '添加新学期'}
       </button>
-      <p className="note !pt-0 text-center">以前的课件、已读和笔记都留着，随时能看。</p>
+      <p className="note hint !pt-0 text-center">以前的课件、已读和笔记都留着，随时能看。</p>
     </div>
   )
 }

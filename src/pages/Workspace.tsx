@@ -105,7 +105,7 @@ export function Workspace({ state, open }: { state: AppState; open: boolean }) {
               <div className="group">
                 <Rows entries={data.entries} inner={inner} into={into} toggle={toggle} reload={load} say={say} />
               </div>
-              <p className="note">按住文件往外拖，可以放到桌面、别的文件夹或聊天窗口</p>
+              <p className="note hint">按住文件往外拖，可以放到桌面、别的文件夹或聊天窗口</p>
             </>
           )}
           {data && data.loose.length > 0 && (
