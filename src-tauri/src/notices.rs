@@ -1,4 +1,4 @@
-//! 把考试和作业的提醒交给 Windows，并补上关机时错过的。
+//! 把考试、作业和其他事的提醒交给 Windows，并补上关机时错过的。
 use crate::{dock::Dock, Store};
 use glassdesk_core::{notify, toast};
 use std::{
@@ -16,7 +16,8 @@ pub struct Notices(Sender<()>);
 /// 通知里的地址只认这两页，别的程序写什么都不会执行。
 pub fn page_of(arg: &str) -> Option<&'static str> {
     match arg.strip_prefix("glassdesk:")?.trim_matches('/') {
-        "exams" => Some("exams"),
+        // 其他提醒和考试在同一页
+        "exams" | "memos" => Some("exams"),
         "assignments" => Some("assignments"),
         _ => None,
     }
@@ -80,9 +81,11 @@ fn sync(app: &AppHandle, quiet: bool, again: bool) -> At {
         let plan = notify::plan(
             &db.exams(place.exams_in())?,
             &assignments,
+            &db.memos()?,
             [
                 &rule("notify_exam", notify::EXAM_STAGES),
                 &rule("notify_assignment", notify::ASSIGNMENT_STAGES),
+                &rule("notify_memo", notify::MEMO_STAGES),
             ],
             place.active().and_then(|s| s.ends_at),
         );

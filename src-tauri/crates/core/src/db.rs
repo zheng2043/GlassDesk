@@ -146,6 +146,8 @@ ALTER TABLE exam ADD COLUMN sem INTEGER REFERENCES sem(id);
 UPDATE exam SET sem = 1;
 ALTER TABLE assignment ADD COLUMN sem INTEGER REFERENCES sem(id);
 UPDATE assignment SET sem = 1;
+", "
+CREATE TABLE memo (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, date TEXT NOT NULL, time TEXT);
 "];
 
 /// 有这么多段的数据库都是以前的版本，升级前先留一份
@@ -153,7 +155,7 @@ const BEFORE_SEMS: usize = 10;
 
 const SETTING_KEYS: &[&str] = &[
     "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
-    "notify_exam", "notify_assignment", "notify_ready", "ai", "ai_edge", "folded",
+    "notify_exam", "notify_assignment", "notify_memo", "notify_ready", "ai", "ai_edge", "folded",
     "shortcut.toggle", "shortcut.study", "shortcut.games", "shortcut.claude",
 ];
 
@@ -223,6 +225,15 @@ impl Exam {
         crate::term::day(&self.date)?;
         clock(self.time.as_deref())
     }
+}
+
+/// 考试和作业以外的事，例如交学费。不属于哪个学期。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Memo {
+    pub id: Option<i64>,
+    pub title: String,
+    pub date: String,
+    pub time: Option<String>,
 }
 
 /// 一次拖入里的一个文件或文件夹。
@@ -363,6 +374,32 @@ impl Db {
 
     pub fn delete_exam(&self, id: i64) -> Result<()> {
         self.0.execute("DELETE FROM exam WHERE id = ?1", [id]).map_err(err)?;
+        Ok(())
+    }
+
+    pub fn memos(&self) -> Result<Vec<Memo>> {
+        let mut st = self.0.prepare("SELECT id, title, date, time FROM memo ORDER BY date, time IS NULL, time").map_err(err)?;
+        let rows = st.query_map([], |r| Ok(Memo { id: r.get(0)?, title: r.get(1)?, date: r.get(2)?, time: r.get(3)? })).map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)
+    }
+
+    pub fn save_memo(&self, m: &Memo) -> Result<()> {
+        if m.title.trim().is_empty() {
+            return Err("写一下要提醒什么".into());
+        }
+        crate::term::day(&m.date)?;
+        clock(m.time.as_deref())?;
+        self.0
+            .execute(
+                "INSERT INTO memo (id, title, date, time) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(id) DO UPDATE SET title = ?2, date = ?3, time = ?4",
+                params![m.id, m.title.trim(), m.date, m.time],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+
+    pub fn delete_memo(&self, id: i64) -> Result<()> {
+        self.0.execute("DELETE FROM memo WHERE id = ?1", [id]).map_err(err)?;
         Ok(())
     }
 
@@ -574,6 +611,23 @@ pub(crate) mod tests {
         assert_eq!(db.sem(1).unwrap().plan, Some(dated));
         db.save_plan(1, None).unwrap();
         assert_eq!(db.sem(1).unwrap().plan, None);
+    }
+
+    #[test]
+    fn memos_are_kept_in_order_and_checked() {
+        let db = Db::memory().unwrap();
+        let memo = |title: &str, date: &str, time: Option<&str>| Memo { id: None, title: title.into(), date: date.into(), time: time.map(Into::into) };
+        db.save_memo(&memo("还书", "2027-01-05", None)).unwrap();
+        db.save_memo(&memo(" 交学费 ", "2027-01-05", Some("17:00"))).unwrap();
+        db.save_memo(&memo("办签证", "2027-01-02", None)).unwrap();
+        for bad in [memo(" ", "2027-01-05", None), memo("a", "", None), memo("a", "2027-01-05", Some("25:00"))] {
+            assert!(db.save_memo(&bad).is_err());
+        }
+        let all = db.memos().unwrap();
+        assert_eq!(all.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["办签证", "交学费", "还书"]);
+        db.save_memo(&Memo { date: "2027-01-01".into(), ..all[2].clone() }).unwrap();
+        db.delete_memo(all[0].id.unwrap()).unwrap();
+        assert_eq!(db.memos().unwrap().iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["还书", "交学费"]);
     }
 
     fn exam(course: &str, kind: &str, date: &str, time: Option<&str>) -> Exam {

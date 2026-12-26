@@ -1,5 +1,5 @@
-//! 考试和作业该在什么时候弹 Windows 通知、写什么。只算时间，不碰系统接口。
-use crate::db::{Assignment, Exam};
+//! 考试、作业和其他提醒该在什么时候弹 Windows 通知、写什么。只算时间，不碰系统接口。
+use crate::db::{Assignment, Exam, Memo};
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime};
 use std::collections::HashSet;
 
@@ -26,6 +26,7 @@ fn stages(s: &str) -> Vec<(&str, Stage)> {
 
 pub const EXAM_STAGES: &str = "7d,1d,2h";
 pub const ASSIGNMENT_STAGES: &str = "7d,1d";
+pub const MEMO_STAGES: &str = "1d,2h";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reminder {
@@ -71,10 +72,10 @@ fn moment(date: &str, time: Option<&str>) -> Option<(NaiveDateTime, bool)> {
     }
 }
 
-/// 所有的提醒，包括时间已经过去的，按时间排好。`rules` 依次是考试、作业提前多久。
+/// 所有的提醒，包括时间已经过去的，按时间排好。`rules` 依次是考试、作业、其他提醒提前多久。
 /// 学期在 `until` 结束，之后不再为没交的作业打扰。
-pub fn plan(exams: &[Exam], assignments: &[Assignment], rules: [&str; 2], until: Option<NaiveDateTime>) -> Vec<Reminder> {
-    let [exam_stages, assignment_stages] = rules;
+pub fn plan(exams: &[Exam], assignments: &[Assignment], memos: &[Memo], rules: [&str; 3], until: Option<NaiveDateTime>) -> Vec<Reminder> {
+    let [exam_stages, assignment_stages, memo_stages] = rules;
     let mut out = vec![];
     let mut add = |page: &'static str, id: i64, (event, has_time): (NaiveDateTime, bool), rules: &str, title: String, tail: String| {
         for (name, stage) in stages(rules) {
@@ -112,6 +113,10 @@ pub fn plan(exams: &[Exam], assignments: &[Assignment], rules: [&str; 2], until:
         let (Some(id), Some(when)) = (a.id, moment(date, a.due_time.as_deref())) else { continue };
         let name = if a.name.is_empty() { "作业" } else { &a.name };
         add("assignments", id, when, assignment_stages, format!("{} {name}", a.course), " 截止".into());
+    }
+    for m in memos {
+        let (Some(id), Some(when)) = (m.id, moment(&m.date, m.time.as_deref())) else { continue };
+        add("memos", id, when, memo_stages, m.title.clone(), String::new());
     }
     out.retain(|r| r.page != "assignments" || until.is_none_or(|t| r.at < t));
     out.sort_by_key(|r| r.at);
@@ -164,7 +169,7 @@ mod tests {
 
     #[test]
     fn plans_each_stage_and_words_it_for_that_moment() {
-        let plan = plan(&[exam(1, "2027-01-12", Some("10:00"))], &[], [EXAM_STAGES, ""], None);
+        let plan = plan(&[exam(1, "2027-01-12", Some("10:00"))], &[], &[], [EXAM_STAGES, "", ""], None);
         let said: Vec<_> = plan.iter().map(|r| (r.at.to_string(), r.body(r.at))).collect();
         assert_eq!(said[0], ("2027-01-05 09:00:00".into(), "还有 7 天，1/12 周二 10:00 · LT 3".into()));
         assert_eq!(said[1], ("2027-01-11 09:00:00".into(), "明天 10:00 · LT 3".into()));
@@ -177,7 +182,7 @@ mod tests {
     fn leaves_out_what_cannot_be_timed() {
         // 没写时间的考试没有「2 小时前」，没填日期和已提交的作业不提醒
         let all = [homework(1, None, None, false), homework(2, Some("2027-01-12"), None, true), homework(3, Some("2027-01-12"), None, false)];
-        let plan = plan(&[exam(1, "2027-01-12", None)], &all, [EXAM_STAGES, "1d,2h,坏的,d"], None);
+        let plan = plan(&[exam(1, "2027-01-12", None)], &all, &[], [EXAM_STAGES, "1d,2h,坏的,d", ""], None);
         let said: Vec<_> = plan.iter().map(|r| (r.tag.as_str(), r.body(r.at))).collect();
         assert_eq!(
             said,
@@ -191,9 +196,24 @@ mod tests {
     }
 
     #[test]
+    fn other_things_are_said_plainly() {
+        let memo = |id, date: &str, time: Option<&str>| Memo { id: Some(id), title: "交学费".into(), date: date.into(), time: time.map(Into::into) };
+        let plan = plan(&[], &[], &[memo(1, "2027-01-05", Some("17:00")), memo(2, "2027-01-06", None)], ["", "", MEMO_STAGES], Some(at("2026-12-01T00:00:00")));
+        let said: Vec<_> = plan.iter().map(|r| (r.tag.as_str(), r.at, r.title.as_str(), r.body(r.at))).collect();
+        assert_eq!(
+            said,
+            [
+                ("memos-1-1d", at("2027-01-04T09:00:00"), "交学费", "明天 17:00".to_string()),
+                ("memos-2-1d", at("2027-01-05T09:00:00"), "交学费", "明天".to_string()),
+                ("memos-1-2h", at("2027-01-05T15:00:00"), "交学费", "还有 2 小时，今天 17:00".to_string()),
+            ]
+        );
+    }
+
+    #[test]
     fn stops_with_the_term() {
         let all = [homework(3, Some("2027-01-20"), None, false)];
-        let tags = |until: &str| plan(&[exam(1, "2027-01-20", None)], &all, ["1d", "7d,1d"], Some(at(until))).iter().map(|r| r.tag.clone()).collect::<Vec<_>>();
+        let tags = |until: &str| plan(&[exam(1, "2027-01-20", None)], &all, &[], ["1d", "7d,1d", ""], Some(at(until))).iter().map(|r| r.tag.clone()).collect::<Vec<_>>();
         assert_eq!(tags("2027-01-18T00:00:00"), ["assignments-3-7d", "exams-1-1d"]);
         assert_eq!(tags("2027-01-13T09:00:00"), ["exams-1-1d"]);
     }
@@ -201,7 +221,7 @@ mod tests {
     #[test]
     fn makes_up_only_the_latest_missed_one() {
         let all = [exam(1, "2027-01-12", Some("10:00")), exam(2, "2027-01-20", Some("10:00"))];
-        let plan = plan(&all, &[], [EXAM_STAGES, ""], None);
+        let plan = plan(&all, &[], &[], [EXAM_STAGES, "", ""], None);
         let mut done = HashSet::new();
         let tags = |now: &str, done: &HashSet<String>| missed(&plan, done, at(now)).iter().map(|r| r.tag.clone()).collect::<Vec<_>>();
         assert_eq!(tags("2027-01-11T12:00:00", &done), ["exams-1-1d"]);
@@ -212,7 +232,7 @@ mod tests {
         done.extend(plan.iter().map(|r| r.key.clone()));
         assert!(tags("2027-01-11T12:00:00", &done).is_empty());
         // 改了日期，重新提醒
-        let moved = super::plan(&[exam(1, "2027-01-13", Some("10:00"))], &[], [EXAM_STAGES, ""], None);
+        let moved = super::plan(&[exam(1, "2027-01-13", Some("10:00"))], &[], &[], [EXAM_STAGES, "", ""], None);
         assert_eq!(missed(&moved, &done, at("2027-01-12T12:00:00")).len(), 1);
     }
 }

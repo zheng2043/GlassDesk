@@ -54,7 +54,7 @@ export function Settings({ state, onAi, onSem, onSchool }: { state: AppState; on
           <input type="checkbox" className="switch" checked={get('bubble', 'on') === 'on'} onChange={(e) => void backend.set('bubble', e.target.checked ? 'on' : 'off')} />
         </label>
       </Group>
-      <Notifications exam={get('notify_exam', '7d,1d,2h')} assignment={get('notify_assignment', '7d,1d')} />
+      <Notifications exam={get('notify_exam', '7d,1d,2h')} assignment={get('notify_assignment', '7d,1d')} memo={get('notify_memo', '1d,2h')} />
       <AiSetup state={state} onAi={onAi} />
       <Group title="快捷键">
         {state.shortcuts.map((s) => (
@@ -119,7 +119,7 @@ function AiSetup({ state, onAi }: { state: AppState; onAi: () => void }) {
 
 const STAGES: [string, string][] = [['7d', '7 天前'], ['3d', '3 天前'], ['1d', '1 天前'], ['2h', '2 小时前']]
 
-function Notifications({ exam, assignment }: { exam: string; assignment: string }) {
+function Notifications({ exam, assignment, memo }: { exam: string; assignment: string; memo: string }) {
   const [blocked, setBlocked] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => void backend.notifyBlocked().then(setBlocked), [])
@@ -132,6 +132,7 @@ function Notifications({ exam, assignment }: { exam: string; assignment: string 
     <Group title="Windows 通知" note="按天提醒的在当天早上 9 点弹。没开 GlassDesk 时 Windows 也会弹；关机错过的，下次打开时补上。">
       <Stages label="考试" setting="notify_exam" value={exam} />
       <Stages label="作业截止" setting="notify_assignment" value={assignment} />
+      <Stages label="其他提醒" setting="notify_memo" value={memo} />
       <Action onClick={test}>弹一条试试</Action>
       {(error || blocked) && <p className="warn px-3 pb-2.5" role="alert">{error || 'GlassDesk 的通知被关掉了，在 Windows 设置 > 系统 > 通知里可以打开'}</p>}
     </Group>

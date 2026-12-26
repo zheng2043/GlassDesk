@@ -182,6 +182,20 @@ button { cursor: default; }
      光在字后面的亮度压得比导航低，字压在光最亮的地方也看得清 */
   [data-exam] { --light: #f2f6ff; --beam: 27%; }
   [data-exam]:is([data-exam='midterm'], [data-exam='final']) { --light: #ffd21f; --beam: 35%; }
+  /* 其他提醒：同一种深色条，矮一点，前面是铃铛，光收在左下角铃铛下面，一眼能和考试分开 */
+  .strip[data-memo], .memo-tag {
+    color: #fff;
+    text-shadow: none;
+    background:
+      radial-gradient(26px 2px at var(--bell, 50%) 100%, #f2f6ff 40%, transparent),
+      radial-gradient(70px 85% at var(--bell, 50%) 100%, rgb(214 230 255 / 0.3), transparent),
+      linear-gradient(rgb(34 36 46 / 0.94), rgb(14 15 21 / 0.96));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+  }
+  .strip[data-memo] { --bell: 23px; font-size: 13px; }
+  .strip[data-memo] .strip-row { gap: 10px; }
+  .strip[data-memo] svg { flex: none; filter: drop-shadow(0 0 5px rgb(220 235 255 / 0.55)); }
+  .memo-tag { flex: none; display: grid; place-items: center; width: 66px; height: 24px; border-radius: 9px; }
   .strip[data-exam], .pill-exam, .exam-tag {
     color: #fff;
     text-shadow: none;

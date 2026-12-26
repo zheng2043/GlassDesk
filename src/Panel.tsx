@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { backend, useAppState, useNow, type Backdrop, type Opened } from './backend'
 import { ExamStrip } from './ExamStrip'
+import { MemoStrip } from './MemoStrip'
 import { glassStyle, prefersDark } from './glass'
 import { Book, Chat, Check, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin, Plus } from './icons'
 import { chosen, inEdge } from './ai'
@@ -149,6 +150,7 @@ export function Panel() {
                 添加新学期
               </button>
             )}
+            <MemoStrip memos={state.memos} now={now} open={open} onOpen={() => setPage('exams')} />
             <ExamStrip exams={state.exams} now={now} open={open} holiday={holiday} onOpen={() => setPage('exams')} />
             <SpotlightNav items={NAV} active={isTab(page) ? page : null} onSelect={setPage} />
             <div className="page" data-ai={page === 'ai' || undefined} key={page}>
@@ -165,7 +167,7 @@ export function Panel() {
               ) : page === 'ai' ? (
                 <Ai state={state} open={open} onSettings={() => setPage('settings')} />
               ) : page === 'exams' ? (
-                <Exams exams={state.exams} known={state.courses} now={now} />
+                <Exams exams={state.exams} memos={state.memos} known={state.courses} now={now} holiday={holiday} />
               ) : page === 'assignments' ? (
                 <Assignments state={state} now={now} open={open} />
               ) : page === 'workspace' ? (

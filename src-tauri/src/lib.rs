@@ -153,6 +153,8 @@ pub fn run() {
             commands::panel_pin,
             commands::save_exam,
             commands::delete_exam,
+            commands::save_memo,
+            commands::delete_memo,
             commands::save_assignment,
             commands::submit_assignment,
             commands::delete_assignment,

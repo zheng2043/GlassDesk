@@ -1,28 +1,54 @@
 import { useState } from 'react'
-import { backend, type Exam, type ExamKind } from '../backend'
+import { backend, type Exam, type ExamKind, type Memo } from '../backend'
 import { countdown, isOver, KINDS, when } from '../exams'
-import { Plus, Trash } from '../icons'
+import { Bell, Plus, Trash } from '../icons'
+import { isPast, upcoming } from '../memos'
+import { BLANK_MEMO, MemoForm, MemoList } from './Memos'
 
 const BLANK: Exam = { id: null, course: '', kind: 'quiz', date: '', time: null, location: '', note: '' }
 
-export function Exams({ exams, known, now }: { exams: Exam[]; known: string[]; now: Date }) {
-  const [draft, setDraft] = useState<Exam | null>(exams.length ? null : BLANK)
+/** 考试和其他提醒。`holiday`：假期里没有考试，先列其他提醒 */
+export function Exams({ exams, memos, known, now, holiday }: { exams: Exam[]; memos: Memo[]; known: string[]; now: Date; holiday: boolean }) {
+  const [draft, setDraft] = useState<Exam | null>(null)
+  const [memo, setMemo] = useState<Memo | null>(null)
   const courses = [...new Set([...known, ...exams.map((e) => e.course)])]
   const ahead = exams.filter((e) => !isOver(e, now))
   const past = exams.filter((e) => isOver(e, now)).reverse()
 
   if (draft) return <ExamForm key={draft.id} exam={draft} courses={courses} onClose={() => setDraft(null)} />
+  if (memo) return <MemoForm key={memo.id} memo={memo} onClose={() => setMemo(null)} />
+  const [coming, gone] = [upcoming(memos, now), memos.filter((m) => isPast(m, now)).reverse()]
+  const others = coming.length > 0 && (
+    <section>
+      <h2>其他提醒</h2>
+      <MemoList memos={coming} now={now} onEdit={setMemo} />
+    </section>
+  )
   return (
     <div className="grid gap-4">
-      <button className="primary" onClick={() => setDraft(BLANK)}>
-        <Plus width={18} height={18} />
-        添加考试
-      </button>
-      {ahead.length > 0 && <List exams={ahead} now={now} onEdit={setDraft} />}
-      {past.length > 0 && (
-        <section className="opacity-60">
-          <h2>已结束</h2>
-          <List exams={past} now={now} onEdit={setDraft} />
+      <div className="flex gap-2">
+        <button className="primary flex-1" onClick={() => setDraft(BLANK)}>
+          <Plus width={18} height={18} />
+          添加考试
+        </button>
+        <button className="primary flex-1" onClick={() => setMemo(BLANK_MEMO)}>
+          <Bell width={18} height={18} />
+          其他提醒
+        </button>
+      </div>
+      {holiday && others}
+      {ahead.length > 0 && (
+        <section>
+          {coming.length > 0 && <h2>考试</h2>}
+          <List exams={ahead} now={now} onEdit={setDraft} />
+        </section>
+      )}
+      {!holiday && others}
+      {past.length + gone.length > 0 && (
+        <section className="grid gap-2 opacity-60">
+          <h2 className="!pb-0">已结束</h2>
+          {gone.length > 0 && <MemoList memos={gone} now={now} onEdit={setMemo} />}
+          {past.length > 0 && <List exams={past} now={now} onEdit={setDraft} />}
         </section>
       )}
     </div>

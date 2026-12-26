@@ -8,7 +8,7 @@ use crate::{
 use glassdesk_core::{
     drag_out::Kind,
     autohide::OpenedBy,
-    db::{Assignment, Exam},
+    db::{Assignment, Exam, Memo},
     files::{self, Dropped, Entry},
     homework::{Area, Contents},
     names::{role_of, Role},
@@ -59,6 +59,7 @@ pub struct AppState {
     shortcuts: Vec<Binding>,
     autostart: bool,
     exams: Vec<Exam>,
+    memos: Vec<Memo>,
     assignments: Vec<Assignment>,
     /// 学习文件夹里有哪些课
     courses: Vec<String>,
@@ -67,12 +68,12 @@ pub struct AppState {
 
 #[tauri::command]
 pub fn app_state(app: AppHandle, store: State<Store>) -> Result<AppState, String> {
-    let (settings, place, school, fit, exams, assignments) = {
+    let (settings, place, school, fit, exams, memos, assignments) = {
         let db = store.db();
         let place = db.place(now())?;
         let fit = db.school_fit(&place).map(|(root, year, num)| Fit { root, year, num });
         let assignments = place.active.map(|id| db.assignments(id)).transpose()?.unwrap_or_default();
-        (db.settings()?, place.clone(), db.school(), fit, db.exams(place.exams_in())?, assignments)
+        (db.settings()?, place.clone(), db.school(), fit, db.exams(place.exams_in())?, db.memos()?, assignments)
     };
     let courses = place.active().and_then(|s| s.folder.as_ref()).map(|r| study::course_names(Path::new(r))).unwrap_or_default();
     Ok(AppState {
@@ -86,6 +87,7 @@ pub fn app_state(app: AppHandle, store: State<Store>) -> Result<AppState, String
         shortcuts: shortcuts::list(&app),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         exams,
+        memos,
         assignments,
         version: env!("CARGO_PKG_VERSION"),
     })
@@ -110,7 +112,7 @@ pub fn set_setting(
     match key.as_str() {
         "edge" | "pill_pos" => dock.relayout(),
         "glass" => dock.refresh_backdrop(),
-        "notify_exam" | "notify_assignment" => notices.changed(),
+        "notify_exam" | "notify_assignment" | "notify_memo" => notices.changed(),
         "theme" => crate::apply_theme(&app, Some(&value)),
         _ => {}
     }
@@ -273,6 +275,22 @@ pub fn save_exam(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Not
 #[tauri::command]
 pub fn delete_exam(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, id: i64) -> Result<(), String> {
     store.db().delete_exam(id)?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn save_memo(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, memo: Memo) -> Result<(), String> {
+    store.db().save_memo(&memo)?;
+    notices.changed();
+    dock.notify();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn delete_memo(store: State<Store>, dock: State<Arc<Dock>>, notices: State<Notices>, id: i64) -> Result<(), String> {
+    store.db().delete_memo(id)?;
     notices.changed();
     dock.notify();
     Ok(())

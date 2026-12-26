@@ -66,6 +66,13 @@ export interface School {
   /** 每年有几个学期，长度就是读几年 */
   sems: number[]
 }
+/** 其他提醒 */
+export interface Memo {
+  id: number | null
+  title: string
+  date: string
+  time: string | null
+}
 export interface Shortcut {
   id: 'toggle' | 'study' | 'games' | 'claude'
   keys: string
@@ -163,6 +170,7 @@ export interface AppState {
   school: School | null
   /** 现在的学习文件夹看起来在一个学校文件夹里，可以改成按学年管理 */
   fit: { root: string; year: number; num: number } | null
+  memos: Memo[]
   exams: Exam[]
   assignments: Assignment[]
   courses: string[]
@@ -262,6 +270,8 @@ export interface Backend {
   schoolSave(root: string, sems: number[], year: number, num: number): Promise<void>
   /** 不再按学年管理，继续用一个普通文件夹 */
   setStudyRoot(path: string): Promise<void>
+  saveMemo(memo: Memo): Promise<void>
+  deleteMemo(id: number): Promise<void>
   saveExam(exam: Exam): Promise<void>
   deleteExam(id: number): Promise<void>
   saveAssignment(a: Assignment): Promise<void>
@@ -401,6 +411,8 @@ const tauri = (): Backend => ({
   schoolMissing: (root, sems) => invoke('school_missing', { root, sems }),
   schoolSave: (root, sems, year, num) => invoke('school_save', { root, sems, year, num }),
   setStudyRoot: (path) => invoke('set_study_root', { path }),
+  saveMemo: (memo) => invoke('save_memo', { memo }),
+  deleteMemo: (id) => invoke('delete_memo', { id }),
   saveExam: (exam) => invoke('save_exam', { exam }),
   deleteExam: (id) => invoke('delete_exam', { id }),
   saveAssignment: (assignment) => invoke('save_assignment', { assignment }),

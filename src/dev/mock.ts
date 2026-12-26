@@ -24,6 +24,12 @@ export function mock(): Backend {
     active: when === 'holiday' || when === 'over' ? null : when === 'waiting' ? 2 : 1,
     school: q.has('plain') || q.has('fit') || q.has('new') ? null : { root: 'D:\\XMU', sems: q.has('last') ? [2, 1] : [2, 2, 2, 2] },
     fit: q.has('fit') ? { root: 'D:\\XMU', year: 2, num: 1 } : null,
+    memos: q.has('memo') || q.has('memos')
+      ? [
+          { id: 1, title: '交学费', date: '2026-12-28', time: null },
+          ...(q.has('memos') ? [{ id: 2, title: '社团聚餐', date: '2026-12-30', time: '18:30' }, { id: 3, title: '换学生证', date: '2027-01-06', time: null }, { id: 4, title: '还书', date: '2026-12-20', time: null }] : []),
+        ]
+      : [],
     shortcuts: [
       { id: 'toggle', keys: 'Ctrl+Alt+Space', ok: true },
       { id: 'study', keys: 'Ctrl+Alt+S', ok: true },
@@ -197,6 +203,16 @@ export function mock(): Backend {
     setStudyRoot: async (path) => {
       log('setStudyRoot', path)
       Object.assign(state.sem!, { folder: path, label: path.split('\\').pop() })
+      change()
+    },
+    saveMemo: async (m) => {
+      log('memo', m)
+      state.memos = [...state.memos.filter((x) => x.id !== m.id), { ...m, id: m.id ?? 99 }].sort((a, b) => a.date.localeCompare(b.date))
+      change()
+    },
+    deleteMemo: async (id) => {
+      log('deleteMemo', id)
+      state.memos = state.memos.filter((x) => x.id !== id)
       change()
     },
     saveExam: async (e) => {
