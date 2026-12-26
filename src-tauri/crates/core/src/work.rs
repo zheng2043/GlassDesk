@@ -51,7 +51,7 @@ impl Db {
     /// 这份题目交的东西在哪里。还没交过，或者文件夹被删了，就是空。
     fn work_dir(&self, file: i64) -> Result<Option<PathBuf>> {
         let Some((course, folder, disk)) = self.work_row(file)? else { return Ok(None) };
-        let dir = course.join(&folder);
+        let dir = files::native(&course.join(&folder));
         if dir.is_dir() {
             return Ok(Some(dir));
         }

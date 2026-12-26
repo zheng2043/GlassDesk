@@ -110,6 +110,7 @@ pub fn drag_out(window: isize, path: &Path, kind: Kind) -> io::Result<()> {
 }
 
 fn drag(window: isize, path: &Path, kind: Kind, home: Home) -> Result<()> {
+    let path = &crate::files::native(path);
     // 轻轻一甩就松手的，等到这里时已经不用拖了
     if !crate::win32::mouse_down() {
         return Ok(());
@@ -244,6 +245,10 @@ mod tests {
         assert_eq!(*ALLOWED.lock().unwrap(), Some(DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK));
         assert_eq!(go(700, Kind::Shortcut), [file.clone()]);
         assert_eq!(*ALLOWED.lock().unwrap(), Some(DROPEFFECT_COPY), "应用和游戏不让对方拿走");
+        // 从数据库里拼出来的路径会混着 /，也要能拖
+        let mixed = PathBuf::from(file.to_string_lossy().replace("\\第", "/第"));
+        assert!(mixed.to_string_lossy().contains('/'));
+        assert!(!crate::files::native(&mixed).to_string_lossy().contains('/'));
         assert!(file.exists());
         assert!(go(320, Kind::File).is_empty(), "放回面板等于没拖");
         // 已经松手了就不开始，不会卡住

@@ -187,6 +187,7 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// 放进回收站。放不进去时返回错误，绝不改成永久删除。
 pub fn recycle(path: &Path) -> std::io::Result<()> {
+    let path = &crate::files::native(path);
     // 这个接口要求以两个空字符结尾
     let from: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
     let mut op = SHFILEOPSTRUCTW {
@@ -218,7 +219,7 @@ pub fn disk_id(path: &Path) -> Option<String> {
 
 /// 用默认程序打开文件。要占用当前线程的 COM，所以单开一个线程。
 pub fn open(path: &Path) -> std::io::Result<()> {
-    let path = HSTRING::from(path.as_os_str());
+    let path = HSTRING::from(crate::files::native(path).as_os_str());
     let code = std::thread::spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let r = ShellExecuteW(None, w!("open"), &path, None, None, SW_SHOWNORMAL).0 as isize;
@@ -238,6 +239,7 @@ pub fn open(path: &Path) -> std::io::Result<()> {
 /// 不直接打开文件，免得点一下脚本就运行了。
 pub fn reveal(path: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
+    let path = &crate::files::native(path);
     let mut explorer = std::process::Command::new("explorer.exe");
     if path.is_dir() {
         explorer.arg(path);

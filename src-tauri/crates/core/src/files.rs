@@ -49,6 +49,11 @@ pub(crate) fn hidden(name: &str, _m: &fs::Metadata) -> bool {
     name.starts_with('.') || name.starts_with("~$") || name.eq_ignore_ascii_case("desktop.ini")
 }
 
+/// 换成这个系统自己的写法。数据库里的相对路径一律用 `/`，拼起来以后 Windows 能读，拖放、资源管理器和回收站却不认。
+pub fn native(path: &Path) -> PathBuf {
+    path.components().collect()
+}
+
 /// 文件夹在前，各自按最近修改排序。
 pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut all: Vec<Entry> = fs::read_dir(dir)?

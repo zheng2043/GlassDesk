@@ -61,7 +61,7 @@ impl Db {
             .map_err(err)?;
         let Some((course, folder, disk, home)) = saved else { return Ok(None) };
         // 课程可能在另一个学期的文件夹里
-        let dir = home.map_or_else(|| root.to_path_buf(), PathBuf::from).join(course).join(&folder);
+        let dir = files::native(&home.map_or_else(|| root.to_path_buf(), PathBuf::from).join(course).join(&folder));
         if dir.is_dir() {
             return Ok(Some(dir));
         }
@@ -177,6 +177,11 @@ mod tests {
         let c = db.homework(&root, id).unwrap();
         assert_eq!(names(&c.questions), ["data.csv", "q2.pdf", "q10.pdf"]);
         assert_eq!(names(&c.work), ["answer.docx"]);
+        // Windows 的拖放、资源管理器和回收站不认混着 / 的路径
+        #[cfg(windows)]
+        for e in c.questions.iter().chain(&c.work) {
+            assert!(!e.path.to_string_lossy().contains('/'), "{:?}", e.path);
+        }
         fs::remove_dir_all(root).unwrap();
     }
 
