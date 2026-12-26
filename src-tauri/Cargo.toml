@@ -3,7 +3,7 @@ members = ["crates/core"]
 
 [package]
 name = "glassdesk"
-version = "0.16.1"
+version = "0.17.0"
 edition = "2021"
 rust-version = "1.92"
 license = "MIT"
