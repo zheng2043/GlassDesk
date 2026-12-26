@@ -47,7 +47,7 @@ export function Bubble() {
         <b>{title}</b>
         <span>{text}</span>
       </button>
-      <button className="bubble-close" title="知道了" onClick={() => setLeaving(true)}>×</button>
+      <button className="round bubble-close" title="知道了" onClick={() => setLeaving(true)}>×</button>
     </div>
   )
 }

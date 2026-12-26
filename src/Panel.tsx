@@ -2,12 +2,14 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { backend, useAppState, useNow, type Backdrop, type Opened, type Term } from './backend'
 import { ExamStrip } from './ExamStrip'
 import { glassStyle, prefersDark } from './glass'
-import { Book, Chat, Check, Code, Collapse, Gamepad, Gear, Paper, Pin } from './icons'
+import { Book, Chat, Check, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin } from './icons'
 import { chosen, inEdge } from './ai'
+import { draggingOut } from './drop'
 import { Ai } from './pages/Ai'
 import { Assignments } from './pages/Assignments'
 import { Exams } from './pages/Exams'
 import { Games } from './pages/Games'
+import { Life } from './pages/Life'
 import { Settings } from './pages/Settings'
 import { Study } from './pages/Study'
 import { Todo } from './pages/Todo'
@@ -16,12 +18,13 @@ import { Workspace } from './pages/Workspace'
 import { SpotlightNav, type NavItem } from './SpotlightNav'
 import { clock, headline, shortDate, termStatus } from './week'
 
-type Tab = 'games' | 'todo' | 'study' | 'assignments' | 'workspace'
+type Tab = 'games' | 'todo' | 'study' | 'assignments' | 'workspace' | 'life'
 const NAV: NavItem<Tab>[] = [
   { id: 'study', label: '学习', Icon: Book },
   { id: 'todo', label: '待办', Icon: Check },
   { id: 'assignments', label: '作业', Icon: Paper },
-  { id: 'workspace', label: 'Workspace', Icon: Code },
+  { id: 'workspace', label: '工作台', Icon: Code },
+  { id: 'life', label: '生活', Icon: Cup },
   { id: 'games', label: '游戏', Icon: Gamepad },
 ]
 type Page = Tab | 'exams' | 'settings' | 'ai'
@@ -57,16 +60,16 @@ export function Panel() {
       }),
       // 待办和考试页接不了文件。拖着文件经过导航时，可以在它们之间切换
       backend.onFileDrag((e) => {
-        if (e.type !== 'over') return
+        if (e.type !== 'over' || draggingOut()) return
         const tab = document.elementFromPoint(e.x, e.y)?.closest<HTMLElement>('[data-tab]')?.dataset.tab
-        const takes = (p: string | undefined) => p === 'study' || p === 'assignments' || p === 'workspace' || p === 'games'
+        const takes = (p: string | undefined) => p === 'study' || p === 'assignments' || p === 'workspace' || p === 'life' || p === 'games'
         setPage((p) => (takes(tab) ? (tab as Page) : takes(p) || p === 'ai' ? p : 'study'))
       }),
     ]
     // 第一次展开可能早于网页加载完
     void backend.opened().then((e) => e && show(e))
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) backend.closePanel()
+      if (e.key === 'Escape' && !e.defaultPrevented && !draggingOut()) backend.closePanel()
     }
     // 正在填写时，鼠标移开也不收起
     const onIn = (e: FocusEvent) => isField(e.target) && backend.hold(true)
@@ -153,6 +156,8 @@ export function Panel() {
                 <Assignments state={state} now={now} open={open} />
               ) : page === 'workspace' ? (
                 <Workspace state={state} open={open} />
+              ) : page === 'life' ? (
+                <Life state={state} open={open} />
               ) : (
                 <Games state={state} open={open} />
               )}

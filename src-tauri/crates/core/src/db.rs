@@ -98,11 +98,21 @@ CREATE TABLE note (
   typed INTEGER NOT NULL,
   PRIMARY KEY (file, chapter)
 );
+", "
+CREATE TABLE app_group (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL);
+INSERT INTO app_group (name) VALUES ('社交'), ('音乐'), ('影视');
+CREATE TABLE app (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  app_group INTEGER REFERENCES app_group(id),
+  name TEXT NOT NULL, listed TEXT, link TEXT
+);
+", "
+ALTER TABLE app ADD COLUMN target TEXT;
 "];
 
 const SETTING_KEYS: &[&str] = &[
     "study_root", "games_root", "workspace_root", "clarity", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
-    "notify_exam", "notify_assignment", "notify_ready", "ai", "ai_edge",
+    "notify_exam", "notify_assignment", "notify_ready", "ai", "ai_edge", "folded",
     "shortcut.toggle", "shortcut.study", "shortcut.games", "shortcut.claude",
 ];
 

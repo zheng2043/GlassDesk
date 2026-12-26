@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { backend, type AppState } from '../backend'
+import { dragSource } from '../drop'
 import { bare, offsetLabel, taskName, todo, type Task } from '../todo'
-import { useStudy } from '../useStudy'
+import { fail, refresh, useStudy } from '../useStudy'
 import { FolderButton } from './FolderButton'
 
 type Attempt = (work: Promise<void>) => void
@@ -103,16 +104,16 @@ function Row({ task, note, tail, picking, pick, tick, attempt }: RowProps) {
   const open = () => attempt(item.dir ? backend.studyReveal(item.path) : backend.studyOpen(item.path))
   return (
     <>
-      <div className="row read-row" data-read={item.read || undefined} data-id={item.id}>
+      <div className="row read-row" data-read={item.read || undefined} data-id={item.id} {...dragSource(() => backend.dragOut(item.path), fail(attempt), refresh(attempt))}>
         <input type="checkbox" className="tick" checked={item.read} title={item.read ? '改回未完成' : '标为已完成'} aria-label={`${item.name} 已完成`} onChange={(e) => tick(item.id!, e.target.checked)} />
         <div className="min-w-0 flex-1">
-          <button className="!block w-full" title={`${item.name}\n双击打开`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
+          <button className="!block w-full" title={`${item.name}\n双击打开，按住可以拖出去`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
             <span className="line">{taskName(item)}</span>
           </button>
           <span className="dim flex min-w-0 gap-1 text-[12px]">
             <span className="line shrink-0 max-w-[50%]">{course.name}</span>
             {note && (
-              <button className="link !block !flex-initial !font-normal" title="改对应的课件" aria-expanded={picking} onClick={() => pick(!picking)}>
+              <button className="inline" title="改对应的课件" aria-expanded={picking} onClick={() => pick(!picking)}>
                 <span className="line">· {note}</span>
               </button>
             )}
@@ -144,9 +145,9 @@ function Picker({ task, attempt, close }: { task: Task; attempt: Attempt; close:
           </button>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
-        <button className="link" onClick={() => save([])}>不用等课件</button>
-        {item.link!.how === 'manual' && <button className="link" onClick={() => save(null)}>恢复自动</button>}
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="chip small" onClick={() => save([])}>不用等课件</button>
+        {item.link!.how === 'manual' && <button className="chip small" onClick={() => save(null)}>恢复自动</button>}
         <span className="flex-1" />
         <button className="chip !px-3" onClick={close}>取消</button>
         <button className="chip yes !px-3" disabled={!chosen.length} onClick={() => save(chosen)}>保存</button>

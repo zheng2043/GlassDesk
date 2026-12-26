@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { backend, type Study } from './backend'
 
+type Attempt = (work: Promise<void>) => void
+/** 只拿得到 attempt 的地方，用它来重新读取和说明出错 */
+export const refresh = (attempt: Attempt) => () => attempt(Promise.resolve())
+export const fail = (attempt: Attempt) => (e: unknown) => attempt(Promise.reject(e))
+
 /** 读取课程。展开时读一次，之后每几秒看一眼，在资源管理器里的改动也会出现。 */
 export function useStudy(root: string | undefined, open: boolean) {
   const [data, setData] = useState<Study | null>(null)

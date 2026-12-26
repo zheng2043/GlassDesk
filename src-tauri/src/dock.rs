@@ -6,12 +6,14 @@ use crate::Store;
 use glassdesk_core::{
     autohide::{AutoHide, Input, OpenedBy},
     db::Exam,
+    drag_out::{drag_out, Kind},
     geometry::{self, Edge, Monitor, Rect, PANEL_MARGIN},
     remind,
     win32::{self, Fullscreen},
 };
 use serde::Serialize;
 use std::{
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
         Arc, Condvar, Mutex, MutexGuard,
@@ -343,6 +345,22 @@ impl Dock {
         if changed && self.is_open() {
             self.relayout();
         }
+    }
+
+    /// 从面板里打开了别的程序：让开，除非用户把面板固定住了。
+    pub fn step_aside(self: &Arc<Self>) {
+        if !self.pinned.load(SeqCst) {
+            self.close();
+        }
+    }
+
+    /// 把文件从面板拖出去，直到松手才返回。拖放要在界面线程上进行。
+    pub fn drag_out(&self, path: PathBuf, kind: Kind) -> Result<(), String> {
+        let (done, wait) = std::sync::mpsc::channel();
+        let window = self.panel_hwnd;
+        let run = move || done.send(drag_out(window, &path, kind)).unwrap_or_default();
+        self.app.run_on_main_thread(run).map_err(|e| e.to_string())?;
+        wait.recv().map_err(|e| e.to_string())?.map_err(|e| format!("拖不出去：{e}"))
     }
 
     pub fn set_pinned(&self, on: bool) {

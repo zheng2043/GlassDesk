@@ -51,7 +51,7 @@ function InEdge({ ai, onSettings }: { ai: AiId; onSettings: () => void }) {
         你选了用 Google 登录，Google 不允许在别的程序里登录，所以放不进面板。以后点上面的 AI 按钮会直接打开它。
       </p>
       <button className="primary px-6" onClick={() => void backend.aiWindow().then(() => setError(''), (e) => setError(String(e)))}>打开 {AIS[ai]}</button>
-      <button className="link" onClick={onSettings}>改回放在面板里</button>
+      <button className="chip" onClick={onSettings}>改回放在面板里</button>
       {error && <p className="warn" role="alert">{error}</p>}
     </div>
   )

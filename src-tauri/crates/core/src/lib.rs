@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod autohide;
 pub mod db;
 pub mod files;
@@ -9,9 +10,14 @@ pub mod matching;
 pub mod names;
 pub mod notes;
 pub mod notify;
+pub mod presence;
 pub mod remind;
 pub mod study;
 pub mod web;
+#[cfg(windows)]
+pub mod drag_out;
+#[cfg(windows)]
+pub mod gone;
 #[cfg(windows)]
 pub mod shell;
 #[cfg(windows)]

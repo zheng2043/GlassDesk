@@ -14,7 +14,7 @@ export function Settings({ state, onAi }: { state: AppState; onAi: () => void })
       <Group title="文件夹">
         <FolderRow state={state} setting="study_root" label="学习" />
         <FolderRow state={state} setting="games_root" label="游戏" />
-        <FolderRow state={state} setting="workspace_root" label="Workspace" />
+        <FolderRow state={state} setting="workspace_root" label="工作台" />
       </Group>
       <Group title="本学期" note="Week 从开学那一周的周一算起。假期周默认不算进 Week 数。">
         <TermForm term={state.term} />
@@ -73,7 +73,7 @@ function AiSetup({ state, onAi }: { state: AppState; onAi: () => void }) {
         </span>
         <input type="checkbox" className="switch" checked={edge} onChange={(e) => setEdge(e.target.checked)} />
       </label>
-      <button className="row action" onClick={go}>登录或打开 {AIS[ai]}</button>
+      <Action onClick={go}>登录或打开 {AIS[ai]}</Action>
       {error && <p className="warn px-3 pb-2.5" role="alert">{error}</p>}
     </Group>
   )
@@ -94,7 +94,7 @@ function Notifications({ exam, assignment }: { exam: string; assignment: string 
     <Group title="Windows 通知" note="按天提醒的在当天早上 9 点弹。没开 GlassDesk 时 Windows 也会弹；关机错过的，下次打开时补上。">
       <Stages label="考试" setting="notify_exam" value={exam} />
       <Stages label="作业截止" setting="notify_assignment" value={assignment} />
-      <button className="row action" onClick={test}>弹一条试试</button>
+      <Action onClick={test}>弹一条试试</Action>
       {(error || blocked) && <p className="warn px-3 pb-2.5" role="alert">{error || 'GlassDesk 的通知被关掉了，在 Windows 设置 > 系统 > 通知里可以打开'}</p>}
     </Group>
   )
@@ -108,7 +108,7 @@ function Stages({ label, setting, value }: { label: string; setting: string; val
       <span>{label}</span>
       <div className="flex gap-1.5">
         {STAGES.map(([id, text]) => (
-          <button key={id} className="stage-chip" aria-pressed={on.includes(id)} onClick={() => toggle(id)}>{text}</button>
+          <button key={id} className="chip small" aria-pressed={on.includes(id)} onClick={() => toggle(id)}>{text}</button>
         ))}
       </div>
     </div>
@@ -122,6 +122,14 @@ function Group({ title, note, children }: { title: string; note?: string; childr
       <div className="group">{children}</div>
       {note && <p className="note">{note}</p>}
     </section>
+  )
+}
+
+function Action({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <div className="row">
+      <button className="chip" onClick={onClick}>{children}</button>
+    </div>
   )
 }
 
@@ -191,7 +199,7 @@ function Diagnostics({ state }: { state: AppState }) {
   return (
     <Group title="诊断" note="显示不对时，点复制再发给我。里面没有文件名或个人信息。">
       <pre className="px-3 py-2.5 text-[12px] leading-relaxed whitespace-pre-wrap">{text}</pre>
-      <button className="row action" onClick={copy}>{copied ? '已复制' : '复制'}</button>
+      <Action onClick={copy}>{copied ? '已复制' : '复制'}</Action>
     </Group>
   )
 }

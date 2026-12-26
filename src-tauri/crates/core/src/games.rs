@@ -38,7 +38,7 @@ fn plain(s: &str) -> String {
 }
 
 /// 卸载程序、安装包和报错工具不是游戏。
-fn is_tool(name: &str) -> bool {
+pub(crate) fn is_tool(name: &str) -> bool {
     let n = name.to_lowercase();
     ["unins", "卸载", "setup", "redist", "crash", "directx", "dxweb", "report"].iter().any(|w| n.contains(w))
 }
@@ -80,7 +80,8 @@ pub fn icon_exe(dir: &Path) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
-fn title(p: &Path) -> String {
+/// 快捷方式显示的名字
+pub fn title(p: &Path) -> String {
     let mut s = stem(p);
     for tail in [" - Shortcut", " - 快捷方式", ".exe"] {
         s = s.strip_suffix(tail).map(str::to_string).unwrap_or(s);
@@ -206,7 +207,7 @@ impl Db {
     }
 }
 
-fn steam_id(text: &str) -> Option<u32> {
+pub fn steam_id(text: &str) -> Option<u32> {
     let rest = ["steam://rungameid/", "steam://run/", "-applaunch "].iter().find_map(|p| Some(text.split_once(p)?.1))?;
     rest.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
@@ -233,16 +234,21 @@ pub fn steam_dir(steam: &Path, link: &str) -> Option<PathBuf> {
 }
 
 /// Epic 的快捷方式：`com.epicgames.launcher://apps/空间%3A编号%3A名字?action=launch`
-pub fn epic_dir(manifests: &Path, link: &str) -> Option<PathBuf> {
+pub fn epic_app(link: &str) -> Option<String> {
     let app = link.strip_prefix("com.epicgames.launcher://apps/")?.split('?').next()?.replace("%3A", ":").replace("%3a", ":");
-    let app = app.rsplit(':').next()?.to_string();
-    let field = |text: &str, key: &str| -> Option<String> {
-        let rest = text.split_once(&format!("\"{key}\""))?.1.split_once('"')?.1;
-        Some(rest.split_once('"')?.0.replace(r"\\", r"\"))
-    };
+    app.rsplit(':').next().filter(|a| !a.is_empty()).map(str::to_string)
+}
+
+pub(crate) fn json_field(text: &str, key: &str) -> Option<String> {
+    let rest = text.split_once(&format!("\"{key}\""))?.1.split_once('"')?.1;
+    Some(rest.split_once('"')?.0.replace(r"\\", r"\"))
+}
+
+pub fn epic_dir(manifests: &Path, link: &str) -> Option<PathBuf> {
+    let app = epic_app(link)?;
     fs::read_dir(manifests).ok()?.flatten().filter(|e| ext(&e.path()) == "item").find_map(|e| {
         let text = fs::read_to_string(e.path()).ok()?;
-        (field(&text, "AppName")? == app).then(|| field(&text, "InstallLocation").map(PathBuf::from))?
+        (json_field(&text, "AppName")? == app).then(|| json_field(&text, "InstallLocation").map(PathBuf::from))?
     })
 }
 
@@ -425,6 +431,22 @@ mod tests {
         assert_eq!(db.set_game_icon(id, None).unwrap().as_deref(), Some("1-5.png"));
         db.set_game_exe(id, Some("Hades2.exe")).unwrap();
         assert_eq!(db.games(&t.0, "2027-01-02").unwrap().iter().find(|g| g.id == id).unwrap().exe.as_deref(), Some("Hades2.exe"));
+    }
+
+    #[test]
+    fn time_goes_on_after_removing_and_installing_again() {
+        let t = Tmp::new("again");
+        t.file("Hades.lnk", "1");
+        t.file("Other.lnk", "2");
+        let mut db = Db::init(Connection::open_in_memory().unwrap()).unwrap();
+        let hades = |db: &mut Db| db.games(&t.0, "2027-01-02").unwrap().into_iter().find(|g| g.name == "Hades");
+        let id = hades(&mut db).unwrap().id;
+        db.add_play(id, "2027-01-01T20:00:00", "2027-01-01", 3600).unwrap();
+        fs::remove_file(t.0.join("Hades.lnk")).unwrap();
+        assert!(hades(&mut db).is_none() && hades(&mut db).is_none());
+        t.file("Hades.lnk", "new");
+        let g = hades(&mut db).unwrap();
+        assert_eq!((g.id, g.total), (id, 3600));
     }
 
     #[test]

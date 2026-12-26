@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { backend, type AppState, type Game, type Games as Data } from '../backend'
-import { DropToast, useFileDrop } from '../drop'
+import { backend, type AppState, type Game, type Gone, type Games as Data } from '../backend'
+import { DropBar, dragSource, useFileDrop } from '../drop'
+import { AskGone, GONE, useGone } from '../Gone'
 import { Folder, Gamepad, Plus } from '../icons'
 import { squareIcon } from '../picture'
+import { TileIcon, useIcon } from '../tiles'
 import { longPlaytime, parseHours, playtime } from '../playtime'
 import { FolderButton } from './FolderButton'
-
-const icons = new Map<string, string>()
 
 export function Games({ state, open }: { state: AppState; open: boolean }) {
   const root = state.settings.games_root
@@ -32,11 +32,14 @@ export function Games({ state, open }: { state: AppState; open: boolean }) {
     return () => clearInterval(t)
   }, [load, open])
 
-  const { hover, message, run } = useFileDrop<true>({
+  const drop = useFileDrop<true>({
     target: () => (root ? true : null),
     drop: (paths, _, copy) => backend.gameAdd(paths, copy),
     reload: load,
   })
+  const { hover, run } = drop
+
+  const gone = useGone(open, data?.games.map((g) => g.id), backend.gamesGone)
 
   if (!root) {
     return (
@@ -69,13 +72,13 @@ export function Games({ state, open }: { state: AppState; open: boolean }) {
       {data.games.length > 0 ? (
         <div className="games">
           {data.games.map((g) => (
-            <Tile key={g.id} game={g} selected={g.id === selected} onSelect={() => setSelected(g.id)} onStart={() => attempt(backend.gameStart(g.id))} />
+            <Tile key={g.id} game={g} gone={g.state === 'off' ? gone.get(g.id) : undefined} selected={g.id === selected} onSelect={() => setSelected(g.id)} onStart={() => attempt(backend.gameStart(g.id))} say={(e) => setProblem(String(e))} />
           ))}
         </div>
       ) : (
         <p className="group dim px-3 py-4 text-center text-[13px]">把游戏的快捷方式拖到这里</p>
       )}
-      {current && <Detail key={current.id} game={current} attempt={attempt} />}
+      {current && <Detail key={current.id} game={current} gone={current.state === 'off' ? gone.get(current.id) : undefined} attempt={attempt} />}
       <div className="chips">
         <button className="chip" title="选一个 .exe，只建快捷方式，不动游戏本身" onClick={() => void add()}>
           <Plus width={15} height={15} />
@@ -86,64 +89,45 @@ export function Games({ state, open }: { state: AppState; open: boolean }) {
           打开文件夹
         </button>
       </div>
-      <DropToast hover={hover} to="" verb="添加到游戏" message={message} canUndo={!!message && data.canUndo} onUndo={() => void run(backend.undoDrop())} />
+      <p className="note !pt-0">把快捷方式或 .exe 拖进来就能添加。按住图标往外拖，会在那里放一个快捷方式，这里的游戏和时长都还在。</p>
+      <DropBar drop={drop} verb="添加到游戏" />
     </div>
   )
 }
 
-function useIcon({ id, path, icon }: Game) {
-  const key = `${path}|${icon ?? ''}`
-  const [src, setSrc] = useState(icons.get(key))
-  useEffect(() => {
-    setSrc(icons.get(key))
-    if (icons.has(key)) return
-    let live = true
-    backend.gameIcon(id).then(
-      (url) => {
-        icons.set(key, url)
-        if (live) setSrc(url)
-      },
-      () => {},
-    )
-    return () => void (live = false)
-  }, [id, key])
-  return src
-}
-
-/** 只有 32 点的老图标放大会糊，所以按原大小放在一块底板上 */
-function Icon({ src }: { src: string }) {
-  const [small, setSmall] = useState(false)
-  return <img src={src} alt="" draggable={false} data-small={small || undefined} onLoad={(e) => setSmall(e.currentTarget.naturalWidth < 44 * devicePixelRatio && e.currentTarget.naturalWidth < 64)} />
-}
-
 const STATE = { off: '', starting: '启动中', playing: '正在玩', lost: '没在计时' }
 
-function Tile({ game, selected, onSelect, onStart }: { game: Game; selected: boolean; onSelect: () => void; onStart: () => void }) {
-  const icon = useIcon(game)
+function Tile({ game, gone, selected, onSelect, onStart, say }: { game: Game; gone?: Gone; selected: boolean; onSelect: () => void; onStart: () => void; say: (e: unknown) => void }) {
+  const icon = useIcon(`${game.path}|${game.icon ?? ''}`, () => backend.gameIcon(game.id))
   return (
     <button
       className="game"
       aria-pressed={selected}
-      title={`${game.name}\n双击启动`}
+      title={`${game.name}\n${gone ? GONE[gone] : '双击启动，按住可以拖出一个快捷方式'}`}
+      data-gone={gone}
+      {...(gone ? {} : dragSource(() => backend.gameDrag(game.id), say))}
       onClick={onSelect}
-      onDoubleClick={onStart}
+      onDoubleClick={() => !gone && onStart()}
       onKeyDown={(e) => {
         if (e.key !== 'Enter') return
         e.preventDefault()
-        onStart()
+        if (gone) onSelect()
+        else onStart()
       }}
     >
       <span className="game-icon">
-        {icon ? <Icon src={icon} /> : <Gamepad width={34} height={34} />}
+        <TileIcon src={icon}>
+          <Gamepad width={34} height={34} />
+        </TileIcon>
         {game.state === 'playing' && <i />}
       </span>
       <b>{game.name}</b>
-      <span>{STATE[game.state] || (game.total ? playtime(game.total) : '还没玩过')}</span>
+      <span>{(gone && GONE[gone]) || STATE[game.state] || (game.total ? playtime(game.total) : '还没玩过')}</span>
     </button>
   )
 }
 
-function Detail({ game, attempt }: { game: Game; attempt: (work: Promise<void>) => void }) {
+function Detail({ game, gone, attempt }: { game: Game; gone?: Gone; attempt: (work: Promise<void>) => void }) {
   const [mode, setMode] = useState<'pick' | 'adjust' | null>(null)
   const [windows, setWindows] = useState<[string, string][]>([])
   const [hours, setHours] = useState('')
@@ -160,8 +144,17 @@ function Detail({ game, attempt }: { game: Game; attempt: (work: Promise<void>) 
     <section className="group" aria-label={game.name}>
       <div className="row">
         <b className="line !flex-1">{game.name}</b>
-        <button className="chip yes !px-4" onClick={() => attempt(backend.gameStart(game.id))}>启动</button>
+        {!gone && <button className="chip yes !px-4" onClick={() => attempt(backend.gameStart(game.id))}>启动</button>}
       </div>
+      {gone && (
+        <AskGone
+          name={game.name}
+          gone={gone}
+          keeps="时长会留着，装回来接着算。"
+          onStart={() => attempt(backend.gameStart(game.id))}
+          onRemove={() => attempt(backend.gameRemove(game.id))}
+        />
+      )}
       <dl className="stats">
         <div><dt>今日</dt><dd>{playtime(game.today)}</dd></div>
         <div><dt>{game.state === 'playing' ? '本次' : '上次'}</dt><dd>{playtime(game.last)}</dd></div>
@@ -204,13 +197,13 @@ function Detail({ game, attempt }: { game: Game; attempt: (work: Promise<void>) 
           <button className="chip yes !px-3" disabled={minutes === null}>补上</button>
         </form>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 px-3 pb-3 text-[13px]">
-        <button className="link" onClick={() => (mode === 'pick' ? setMode(null) : void pick())}>指认窗口</button>
-        {game.exe && <button className="link" title={game.exe} onClick={() => attempt(backend.gameExe(game.id, null))}>恢复自动辨认</button>}
-        <button className="link" onClick={() => setMode(mode === 'adjust' ? null : 'adjust')}>补时长</button>
-        <button className="link" title="选一张图片、.ico 或 .exe，不会动游戏本身" onClick={() => void change()}>换图标</button>
-        {game.icon && <button className="link" onClick={() => attempt(backend.gameSetIcon(game.id, null))}>恢复原图标</button>}
-        <button className="link" onClick={() => attempt(backend.gameReveal(game.id))}>显示文件</button>
+      <div className="flex flex-wrap gap-2 px-3 pb-3">
+        <button className="chip small" onClick={() => (mode === 'pick' ? setMode(null) : void pick())}>指认窗口</button>
+        {game.exe && <button className="chip small" title={game.exe} onClick={() => attempt(backend.gameExe(game.id, null))}>恢复自动辨认</button>}
+        <button className="chip small" onClick={() => setMode(mode === 'adjust' ? null : 'adjust')}>补时长</button>
+        <button className="chip small" title="选一张图片、.ico 或 .exe，不会动游戏本身" onClick={() => void change()}>换图标</button>
+        {game.icon && <button className="chip small" onClick={() => attempt(backend.gameSetIcon(game.id, null))}>恢复原图标</button>}
+        <button className="chip small" onClick={() => attempt(backend.gameReveal(game.id))}>显示文件</button>
       </div>
     </section>
   )

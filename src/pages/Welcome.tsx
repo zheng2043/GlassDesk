@@ -32,7 +32,7 @@ export function Welcome({ state, onDone }: { state: AppState; onDone: () => void
           <FolderButton state={state} setting="games_root" />
         </div>
         <div className="row">
-          <span>Workspace</span>
+          <span>工作台</span>
           <FolderButton state={state} setting="workspace_root" />
         </div>
       </div>

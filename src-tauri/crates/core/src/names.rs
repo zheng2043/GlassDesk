@@ -234,6 +234,17 @@ pub fn check_folder_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 换掉 Windows 文件名里不允许的字符；换完还是不能用，就用 `other`。
+pub fn safe_name(name: &str, other: &str) -> String {
+    let clean: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '-' } else { c }).take(80).collect();
+    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if clean.is_empty() || check_folder_name(clean).is_err() {
+        other.into()
+    } else {
+        clean.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

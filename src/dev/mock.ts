@@ -1,4 +1,4 @@
-import type { AiReport, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
+import type { AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
 
 export function mock(): Backend {
   const q = new URLSearchParams(location.search)
@@ -40,7 +40,7 @@ export function mock(): Backend {
     health: { glass: '玻璃 14 ms，亮度 12–168，系统透明效果开', seeThrough: true, scale: 1 },
     windowsBuild: 26100,
     webview: '143.0.0.0',
-    version: '0.14.0',
+    version: '0.15.1',
   }
   if (!q.has('new') && !q.has('nows')) state.settings.workspace_root = 'D:\\code'
   const entries = [['贪吃蛇', true, 0.02], ['课程爬虫', true, 1], ['leetcode', true, 3], ['ascii_cat.py', false, 5], ['旧的小网站', true, 60]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 }))
@@ -54,7 +54,6 @@ export function mock(): Backend {
   const lectures = (course: string, n: number, read: number, name = 'lecture') =>
     Array.from({ length: n }, (_, i) => item(course, 'Lectures', `${name}${i + 1}.pdf`, 'chapter', i < read))
   const study: Study = {
-    canUndo: false,
     courses: [
       { ...none, id: 1, name: '数据结构', path: 'D:\\数据结构', folders: [['Assignments', 'assignment'], ['Lectures', 'chapter'], ['Past papers', 'extra'], ['Tutorials', 'tutorial']],
         items: [...lectures('数据结构', 5, 3), practice('数据结构', 'Tutorials', 'Tut1.pdf', 'tutorial', 'auto', [1], true), practice('数据结构', 'Tutorials', 'Tut2.pdf', 'tutorial', 'auto', [2]), practice('数据结构', 'Tutorials', 'Tut3.pdf', 'tutorial', 'auto', [3]), practice('数据结构', 'Tutorials', 'Tut4.pdf', 'tutorial', 'auto', [4]), item('数据结构', 'Assignments', 'A2', 'assignment', false, true), item('数据结构', 'Past papers', '2025 final.pdf', 'extra'), item('数据结构', '', 'syllabus.pdf', 'extra')] },
@@ -77,6 +76,25 @@ export function mock(): Backend {
     addNote(2, '链表总结.docx', false)
     addNote(0, '公式表.pdf', false)
   }
+  const some = (...names: string[]) => (q.has('empty') ? [] : names.map((name) => ({ id: nextId++, name })))
+  const apps = {
+    work: some('VS Code', 'Figma', 'Word', '终端', '老工具'),
+    groups: [
+      { id: 101, name: '社交', apps: some('微信', 'Discord', 'WhatsApp') },
+      { id: 102, name: '音乐', apps: some('Spotify') },
+      { id: 103, name: '影视', apps: some() },
+    ],
+  }
+  const shelves = () => [apps.work, ...apps.groups.map((g) => g.apps)]
+  const addApp = (name: string, group: number | null) => {
+    const shelf = group === null ? apps.work : apps.groups.find((g) => g.id === group)!.apps
+    if (shelf.some((a) => a.name === name)) return '它已经在里面了'
+    shelf.push({ id: nextId++, name })
+    return `已添加 ${name}`
+  }
+  const inner: Record<string, Entry[]> = {
+    'D:\\code\\贪吃蛇': [['素材', true, 1], ['main.py', false, 0.02], ['说明.md', false, 2]].map(([name, dir, days]) => ({ name: name as string, path: `D:\\code\\贪吃蛇\\${name}`, dir: dir as boolean, modified: Date.now() - (days as number) * 86_400_000 })),
+  }
   const doc = (name: string, dir = false) => ({ name, path: `D:\\hw\\${name}`, dir, modified: 0 })
   const homework: Record<number, { questions: ReturnType<typeof doc>[]; work: ReturnType<typeof doc>[] }> = {
     1: { questions: [doc('Assignment 2.pdf'), doc('starter code', true)], work: [doc('report.docx'), doc('solution.py')] },
@@ -88,8 +106,8 @@ export function mock(): Backend {
   ]
   if (!q.has('new') && !q.has('nogames')) state.settings.games_root = 'D:\\Games'
   let custom = ''
-  let canUndo = false
   let copyKey = false
+  const put = (said: string) => ({ said, undo: true })
   const drags = new Set<(e: FileDrag) => void>()
   Object.assign(window, { drag: (e: FileDrag) => drags.forEach((f) => f(e)), ctrl: (on: boolean) => (copyKey = on) })
   const closed = new Set<() => void>()
@@ -203,19 +221,70 @@ export function mock(): Backend {
     },
     studyDrop: async (paths, id, role, copy) => {
       log('studyDrop', paths, id, role, copy)
-      study.canUndo = true
-      return '已移入 Lectures 1 项'
+      return put('已移入 Lectures 1 项')
     },
-    workspace: async () => ({ entries: q.has('empty') ? [] : entries, canUndo }),
+    workspace: async () => ({ entries: q.has('empty') ? [] : entries }),
     reveal: async (p) => void log('reveal', p),
     drop: async (paths, folder, copy) => {
       log('drop', paths, folder, copy)
-      canUndo = true
-      return `已${copy ? '复制' : '移入'} ${paths.length} 项`
+      if (paths[0].includes('same')) return { said: '1 项已经在里面，没有动', undo: false }
+      return put(`已${copy ? '复制' : '移入'} ${paths.length === 1 ? paths[0].split('\\').pop() : `${paths.length} 项`}`)
     },
+    workspaceFolder: async (p) => (log('workspaceFolder', p), inner[p] ?? []),
+    dragOut: async (p) => {
+      log('dragOut', p)
+      await new Promise((done) => setTimeout(done, 300))
+      entries.splice(0, entries.length, ...entries.filter((e) => e.path !== p))
+      for (const c of study.courses) c.items = c.items.filter((i) => i.path !== p)
+      for (const h of Object.values(homework)) for (const a of ['questions', 'work'] as const) h[a] = h[a].filter((e) => e.path !== p)
+    },
+    appDrag: async (id) => (log('appDrag', id), new Promise((done) => setTimeout(done, 200))),
+    appsGone: async () => [q.has('gone') ? [[apps.work[3].id, 'deleted'], [apps.groups[1].apps[0].id, 'unplugged']] : [], false],
+    gamesGone: async () => (log('gamesGone'), [q.has('gone') ? [[1, 'deleted'], [4, 'unplugged'], [2, 'deleted']] : [], q.has('slow')]),
+    gameRemove: async (id) => {
+      log('gameRemove', id)
+      games.splice(0, games.length, ...games.filter((g) => g.id !== id))
+    },
+    gameDrag: async (id) => (log('gameDrag', id), new Promise((done) => setTimeout(done, 200))),
     undoDrop: async () => {
-      canUndo = study.canUndo = false
-      return '已撤销 1 项'
+      log('undoDrop')
+      if (q.has('stuck')) return { back: 0, binned: 0, failed: ['week3.pdf：正被别的程序使用，关掉后再撤'], again: true }
+      return { back: 1, binned: 0, failed: [], again: false }
+    },
+    apps: async () => structuredClone(apps),
+    appsInstalled: async () => {
+      if (q.has('nolist')) throw '读不了应用列表：没有响应'
+      return ['Blender', 'Discord', 'Figma', 'Microsoft Excel', 'Microsoft Word', 'Notion', 'Spotify', 'WhatsApp', '哔哩哔哩', '微信', '网易云音乐'].map((n) => [n, `id.${n}`] as [string, string])
+    },
+    appIcon: async (id) => {
+      const name = shelves().flat().find((a) => a.id === id)!.name
+      if (name === '老工具') throw '没有图标'
+      return drawIcon(`app:${name}`, 128)
+    },
+    appAdd: async (paths, group) => {
+      log('appAdd', paths, group)
+      if (!/\.(lnk|exe|url)$/i.test(paths[0])) return `没加进去 ${paths[0].split('\\').pop()}：这里只能放应用，要快捷方式或 .exe`
+      return addApp(paths[0].split('\\').pop()!.replace(/\.\w+$/, ''), group)
+    },
+    appAddListed: async (name, listed, group) => (log('appAddListed', name, listed, group), addApp(name, group)),
+    pickApp: async () => 'C:\\Tools\\Paint.exe',
+    appRemove: async (id) => {
+      log('appRemove', id)
+      for (const s of shelves()) s.splice(0, s.length, ...s.filter((a) => a.id !== id))
+    },
+    appStart: async (id) => {
+      log('appStart', id)
+      if (q.has('nostart')) throw '打不开 VS Code：找不到指定的文件'
+    },
+    groupSave: async (id, name) => {
+      log('groupSave', id, name)
+      if (apps.groups.some((g) => g.name === name.trim() && g.id !== id)) throw `已经有一个叫「${name.trim()}」的分组`
+      if (id === null) apps.groups.push({ id: nextId++, name: name.trim(), apps: [] })
+      else apps.groups.find((g) => g.id === id)!.name = name.trim()
+    },
+    groupRemove: async (id) => {
+      log('groupRemove', id)
+      apps.groups = apps.groups.filter((g) => g.id !== id)
     },
     noteRead: async (id) => structuredClone(texts.get(id) ?? null),
     noteSave: async (id, text, stamp) => {
@@ -239,9 +308,8 @@ export function mock(): Backend {
     },
     noteDrop: async (paths, id, copy) => {
       log('noteDrop', paths, id, copy)
-      study.canUndo = true
       for (const p of paths) addNote(id, p.split('\\').pop()!, false)
-      return `已移入 笔记 ${paths.length} 项`
+      return put(`已移入 笔记 ${paths.length} 项`)
     },
     homework: async (id) => structuredClone(homework[id] ?? { questions: [], work: [] }),
     homeworkReveal: async (id) => void log('homeworkReveal', id),
@@ -249,9 +317,9 @@ export function mock(): Backend {
       log('homeworkDrop', paths, id, area, copy)
       const list = ((homework[id] ??= { questions: [], work: [] })[area])
       for (const p of paths) list.push(doc(p.split('\\').pop()!))
-      return `已移入 ${area === 'work' ? '我的作业' : '题目'} ${paths.length} 项`
+      return put(`已移入 ${area === 'work' ? '我的作业' : '题目'} ${paths.length} 项`)
     },
-    games: async () => ({ games: structuredClone(games), today: q.has('empty') ? 0 : 5040, canUndo }),
+    games: async () => ({ games: structuredClone(games), today: q.has('empty') ? 0 : 5040 }),
     pickPicture: async () => 'D:\\图\\cover.png',
     gamePicture: async () => drawIcon('封面', 300, 200),
     gameSetIcon: async (id, image) => {
@@ -272,9 +340,8 @@ export function mock(): Backend {
     },
     gameAdd: async (paths, copy) => {
       log('gameAdd', paths, copy)
-      canUndo = true
       games.push(game(20, 'New', 0))
-      return `已添加 ${paths.length} 个游戏`
+      return put(`已添加 ${paths.length} 个游戏`)
     },
     pickGame: async () => 'D:\\Games\\New\\New.exe',
     gameReveal: async (id) => void log('gameReveal', id),
@@ -379,7 +446,16 @@ function drawIcon(name: string, w: number, h = w): string {
     g.fill()
     g.clip()
   }
-  if (name === '雪线') {
+  if (name.startsWith('app:')) {
+    // 随便一个颜色加首字，不画真实应用的标志
+    const hue = [...name].reduce((n, c) => n + c.charCodeAt(0) * 47, 0) % 360
+    tile(`hsl(${hue} 70% 62%)`, `hsl(${(hue + 30) % 360} 72% 42%)`)
+    g.fillStyle = '#fff'
+    g.font = '600 66px sans-serif'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText([...name.slice(4)][0], 64, 68)
+  } else if (name === '雪线') {
     tile('#1c2a5e', '#e88fb0')
     disc(92, 34, 11, '#fff3cf')
     fill('#6f86c9', '#2f3f7d')

@@ -1,10 +1,13 @@
 //! 游戏页：列出、启动、计时。
-use crate::{dock::Dock, Store};
+use crate::{apps, commands::Put, dock::Dock, Store};
 use base64::Engine;
 use glassdesk_core::{
     db::FileOp,
+    drag_out::Kind,
     files::{self, Dropped},
     games::{self, Game, Pending, Session, Step, Watch},
+    gone::{self, Item},
+    presence::Presence,
     shell,
 };
 use serde::Serialize;
@@ -19,6 +22,8 @@ use tauri::{AppHandle, Manager, State};
 
 /// 多久看一次游戏还在不在
 const LOOK: Duration = Duration::from_secs(4);
+/// 看游戏还在不在时，最多等硬盘多久
+pub const PATIENCE: Duration = Duration::from_secs(3);
 const SAVE_SECONDS: i64 = 60;
 
 struct Playing {
@@ -177,16 +182,15 @@ pub struct Games {
     games: Vec<Row>,
     /// 今天全部游戏一共多少秒
     today: i64,
-    can_undo: bool,
 }
 
 #[tauri::command(async)]
 pub fn games_list(store: State<'_, Store>, play: State<'_, Play>) -> Result<Games, String> {
     let root = root(&store)?;
     let day = stamp().1;
-    let (list, saved, can_undo) = {
+    let (list, saved) = {
         let mut db = store.db();
-        (db.games(&root, &day)?, db.play_day(&day)?, !db.last_ops()?.is_empty())
+        (db.games(&root, &day)?, db.play_day(&day)?)
     };
     let s = play.0.lock();
     let games = list
@@ -208,7 +212,7 @@ pub fn games_list(store: State<'_, Store>, play: State<'_, Play>) -> Result<Game
             Row { game, state }
         })
         .collect();
-    Ok(Games { games, today: saved + s.all.of(&day), can_undo })
+    Ok(Games { games, today: saved + s.all.of(&day) })
 }
 
 fn png(side: u32, px: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
@@ -220,7 +224,7 @@ fn png(side: u32, px: &[u8]) -> Result<Vec<u8>, png::EncodingError> {
     Ok(out)
 }
 
-fn data_url((side, px): shell::Picture) -> Result<String, String> {
+pub fn data_url((side, px): shell::Picture) -> Result<String, String> {
     let image = png(side, &px).map_err(|e| e.to_string())?;
     Ok(as_url("png", &image))
 }
@@ -290,10 +294,7 @@ pub fn game_set_icon(app: AppHandle, store: State<'_, Store>, id: i64, image: Op
 }
 
 fn store_link(link: &str) -> Option<PathBuf> {
-    let epic = || {
-        let data = PathBuf::from(std::env::var_os("ProgramData")?);
-        games::epic_dir(&data.join(r"Epic\EpicGamesLauncher\Data\Manifests"), link)
-    };
+    let epic = || games::epic_dir(&shell::epic_manifests()?, link);
     shell::steam_root().and_then(|s| games::steam_dir(&s, link)).or_else(epic)
 }
 
@@ -345,7 +346,7 @@ pub fn game_start(app: AppHandle, store: State<'_, Store>, play: State<'_, Play>
 
 /// 快捷方式放进游戏文件夹；拖来的是程序时只建快捷方式，因为单独挪走程序会让游戏打不开。
 #[tauri::command(async)]
-pub fn game_add(store: State<'_, Store>, paths: Vec<PathBuf>, copy: bool) -> Result<String, String> {
+pub fn game_add(store: State<'_, Store>, paths: Vec<PathBuf>, copy: bool) -> Result<Put, String> {
     let root = root(&store)?;
     let (mut done, mut same, mut failed) = (vec![], 0, vec![]);
     for p in paths {
@@ -372,13 +373,16 @@ pub fn game_add(store: State<'_, Store>, paths: Vec<PathBuf>, copy: bool) -> Res
     }
     let mut parts = vec![];
     if !done.is_empty() {
-        parts.push(format!("已添加 {} 个游戏", done.len()));
+        parts.push(match &done[..] {
+            [op] => format!("已添加 {}", games::title(Path::new(&op.dst))),
+            _ => format!("已添加 {} 个游戏", done.len()),
+        });
     }
     if same > 0 {
         parts.push(format!("{same} 个已经在里面"));
     }
     parts.extend(failed);
-    Ok(parts.join("；"))
+    Ok(Put { said: parts.join("；"), undo: !done.is_empty() })
 }
 
 fn link_to(exe: &Path, root: &Path) -> std::io::Result<Dropped> {
@@ -393,6 +397,32 @@ fn link_to(exe: &Path, root: &Path) -> std::io::Result<Dropped> {
     let (dst_size, dst_mtime) = files::stamp(&link)?;
     let text = |p: &Path| p.to_string_lossy().into_owned();
     Ok(Dropped::Done(FileOp { id: 0, moved: false, src: text(exe), dst: text(&link), dst_size, dst_mtime }))
+}
+
+/// 哪些游戏不在了，和有没有还没等到结果的。慢的硬盘最多等 3 秒，这期间图标照常显示。
+#[tauri::command(async)]
+pub fn games_gone(store: State<'_, Store>) -> Result<(Vec<(i64, Presence)>, bool), String> {
+    let all = store.db().games(&root(&store)?, &stamp().1)?;
+    Ok(gone::find(all.into_iter().map(|g| (g.id, Item::File(g.path))).collect(), PATIENCE))
+}
+
+/// 把已经没用的快捷方式放进回收站。时长留着，以后同名的再加进来接着算。
+#[tauri::command(async)]
+pub fn game_remove(store: State<'_, Store>, id: i64) -> Result<(), String> {
+    let (_, game) = find(&store, id)?;
+    // 只收快捷方式，程序本身绝不碰
+    if !game.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk") || e.eq_ignore_ascii_case("url")) {
+        return Err("它不是快捷方式，请在文件夹里处理".into());
+    }
+    files::to_bin(&game.path).map_err(|e| format!("移除不了：{e}"))
+}
+
+/// 拖出去的是一份快捷方式，游戏留在面板里，时长也还在。
+#[tauri::command(async)]
+pub fn game_drag(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Dock>>, id: i64) -> Result<(), String> {
+    let (_, game) = find(&store, id)?;
+    let link = apps::out_dir(&app, &game.name, |dir, name| shell::keep_link(&game.path, dir, name))?;
+    dock.drag_out(link, Kind::Shortcut)
 }
 
 #[tauri::command(async)]

@@ -107,7 +107,7 @@ function ExamForm({ exam, courses, onClose }: { exam: Exam; courses: string[]; o
       {error && <p className="warn px-1" role="alert">{error}</p>}
       <div className="flex gap-2">
         {exam.id !== null && (
-          <button type="button" className="secondary !flex-none" title="删除这场考试" onClick={remove}>
+          <button type="button" className="secondary danger !flex-none" title="删除这场考试" onClick={remove}>
             <Trash width={18} height={18} />
           </button>
         )}

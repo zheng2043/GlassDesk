@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { dueText, names, nextName, timeLeft, urgency } from '../assignments'
 import { backend, type AppState, type Area, type Assignment, type Entry, type Homework } from '../backend'
-import { DropToast, useFileDrop } from '../drop'
+import { DropBar, dragSource, useFileDrop } from '../drop'
 import { Back, File, Folder, Pencil, Plus, Trash } from '../icons'
+import { fail, refresh } from '../useStudy'
 import { FolderButton } from './FolderButton'
 
 const BLANK: Assignment = { id: null, course: '', name: '', due_date: null, due_time: null, kind: 'individual', note: '', submitted: false }
@@ -18,7 +19,6 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
   const [selected, setSelected] = useState(last)
   const [files, setFiles] = useState<Homework | null>(null)
   const [error, setError] = useState('')
-  const [canUndo, setCanUndo] = useState(false)
   const select = (id: number | null) => {
     last = id
     setFiles(null)
@@ -44,7 +44,7 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
   }, [load, open])
 
   // 目标写成「作业编号:哪一栏」。放在外面的卡片上算题目
-  const { hover, message, run } = useFileDrop<string>({
+  const drop = useFileDrop<string>({
     target: (el) => {
       if (draft) return null
       if (item) {
@@ -54,14 +54,13 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
       const card = el?.closest<HTMLElement>('[data-task]')?.dataset.task
       return card ? `${card}:questions` : null
     },
-    drop: async (paths, target, copy) => {
+    drop: (paths, target, copy) => {
       const [to, area] = target.split(':')
-      const said = await backend.homeworkDrop(paths, Number(to), area as Area, copy)
-      setCanUndo(true)
-      return said
+      return backend.homeworkDrop(paths, Number(to), area as Area, copy)
     },
     reload: load,
   })
+  const { hover } = drop
   const [hoverId, hoverArea] = hover?.target.split(':') ?? []
 
   // 拖着文件在一份作业上停一下就打开它，可以接着选放到哪一栏
@@ -90,15 +89,9 @@ export function Assignments({ state, now, open }: { state: AppState; now: Date; 
 
   const label = names(all)
   const toast = (
-    <DropToast
-      hover={hover}
+    <DropBar
+      drop={drop}
       to={hover && (item ? '' : `${label.get(Number(hoverId))} 的`) + AREAS[hoverArea as Area]}
-      message={message}
-      canUndo={canUndo}
-      onUndo={() => {
-        setCanUndo(false)
-        void run(backend.undoDrop())
-      }}
     />
   )
   if (item) {
@@ -275,9 +268,9 @@ function Files({ items, empty, attempt }: { items: Entry[]; empty: string; attem
       {items.map((i) => {
         const open = () => attempt(i.dir ? backend.studyReveal(i.path) : backend.studyOpen(i.path))
         return (
-          <div key={i.path} className="row read-row">
+          <div key={i.path} className="row read-row" {...dragSource(() => backend.dragOut(i.path), fail(attempt), refresh(attempt))}>
             {i.dir ? <Folder width={18} height={18} /> : <File width={18} height={18} />}
-            <button title={`${i.name}\n双击打开`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
+            <button title={`${i.name}\n双击打开，按住可以拖出去`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
               <span className="line">{i.name}</span>
             </button>
           </div>
@@ -350,7 +343,7 @@ function AssignmentForm(props: { item: Assignment; all: Assignment[]; courses: s
       {error && <p className="warn px-1" role="alert">{error}</p>}
       <div className="flex gap-2">
         {item.id !== null && (
-          <button type="button" className="secondary !flex-none" title="删除这份作业的记录，文件夹会留着" onClick={remove}>
+          <button type="button" className="secondary danger !flex-none" title="删除这份作业的记录，文件夹会留着" onClick={remove}>
             <Trash width={18} height={18} />
           </button>
         )}

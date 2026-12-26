@@ -35,7 +35,7 @@ export function TermForm({ term }: { term: Term | null }) {
         <div className="row flex-col !items-stretch" key={i}>
           <div className="flex items-center gap-2">
             <input className="min-w-0 flex-1 !text-left" aria-label="假期名称" placeholder="假期名称，如 Recess Week" value={b.label} onChange={(e) => setBreak(i, { label: e.target.value })} />
-            <button className="round small" title="删除这个假期" onClick={() => update({ ...draft, breaks: draft.breaks.filter((_, j) => j !== i) })}>
+            <button className="round small danger" title="删除这个假期" onClick={() => update({ ...draft, breaks: draft.breaks.filter((_, j) => j !== i) })}>
               <Trash width={16} height={16} />
             </button>
           </div>
@@ -51,10 +51,12 @@ export function TermForm({ term }: { term: Term | null }) {
         </div>
       ))}
       {draft.start_date && draft.end_date && (
-        <button className="row action" onClick={() => setDraft({ ...draft, breaks: [...draft.breaks, { label: '', start_date: '', end_date: '', counts_as_week: false }] })}>
-          <Plus width={18} height={18} />
+        <div className="row">
+        <button className="chip" onClick={() => setDraft({ ...draft, breaks: [...draft.breaks, { label: '', start_date: '', end_date: '', counts_as_week: false }] })}>
+          <Plus width={15} height={15} />
           添加假期周
         </button>
+        </div>
       )}
       {error && <p className="row warn" role="alert">{error}</p>}
     </>

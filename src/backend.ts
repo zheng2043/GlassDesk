@@ -101,7 +101,6 @@ export type Area = 'questions' | 'work'
 export type Homework = Record<Area, Entry[]>
 export interface Study {
   courses: Course[]
-  canUndo: boolean
 }
 export interface AppState {
   settings: Record<string, string>
@@ -155,11 +154,36 @@ export interface Games {
   games: Game[]
   /** 今天全部游戏一共多少秒，同时开着两个时只算一份 */
   today: number
-  canUndo: boolean
+}
+export interface App {
+  id: number
+  name: string
+}
+export interface Apps {
+  /** 工作台上的 */
+  work: App[]
+  /** 生活页的分组 */
+  groups: { id: number; name: string; apps: App[] }[]
+}
+/** 已经从电脑里删了，或者所在的硬盘没接上 */
+export type Gone = 'deleted' | 'unplugged'
+/** 不在的那些；后一个为真是有的硬盘还没回音 */
+export type GoneReport = [[number, Gone][], boolean]
+/** 放完以后要说的话，和这次能不能撤销 */
+export interface Put {
+  said: string
+  undo: boolean
+}
+/** 都是数量：放回原处的，和进了回收站的副本；failed 是没撤成的，带着原因 */
+export interface Undone {
+  back: number
+  binned: number
+  failed: string[]
+  /** 没撤成的里有等一下能再试的 */
+  again: boolean
 }
 export interface Workspace {
   entries: Entry[]
-  canUndo: boolean
 }
 /** x、y 是网页坐标 */
 export type FileDrag = { type: 'over' | 'drop'; x: number; y: number; paths: string[] } | { type: 'leave' }
@@ -179,9 +203,33 @@ export interface Backend {
   setAutostart(on: boolean): Promise<void>
   pickFolder(title: string): Promise<string | null>
   workspace(): Promise<Workspace>
+  /** 工作台里的一个子文件夹 */
+  workspaceFolder(path: string): Promise<Entry[]>
+  /** 把工作台或课程里的文件拖出面板，松手后才完成 */
+  dragOut(path: string): Promise<void>
+  /** 拖出去的是快捷方式，面板上的留着 */
+  appDrag(id: number): Promise<void>
+  gameDrag(id: number): Promise<void>
+  appsGone(): Promise<GoneReport>
+  gamesGone(): Promise<GoneReport>
+  /** 把没用的快捷方式放进回收站，时长留着 */
+  gameRemove(id: number): Promise<void>
   reveal(path: string | null): Promise<void>
-  drop(paths: string[], folder: string | null, copy: boolean): Promise<string>
-  undoDrop(): Promise<string>
+  drop(paths: string[], folder: string | null, copy: boolean): Promise<Put>
+  undoDrop(): Promise<Undone>
+  apps(): Promise<Apps>
+  /** Windows 应用列表：[名字, 编号] */
+  appsInstalled(): Promise<[string, string][]>
+  appIcon(id: number): Promise<string>
+  /** group 是生活页的分组，null 是工作台 */
+  appAdd(paths: string[], group: number | null): Promise<string>
+  appAddListed(name: string, listed: string, group: number | null): Promise<string>
+  pickApp(): Promise<string | null>
+  appRemove(id: number): Promise<void>
+  appStart(id: number): Promise<void>
+  /** id 为 null 时新建 */
+  groupSave(id: number | null, name: string): Promise<void>
+  groupRemove(id: number): Promise<void>
   study(): Promise<Study>
   studyOpen(path: string): Promise<void>
   studyReveal(path: string | null): Promise<void>
@@ -194,17 +242,17 @@ export interface Backend {
   studyAddFolder(id: number, role: Role): Promise<void>
   studyFolderRole(id: number, folder: string, role: Role): Promise<void>
   /** 不指定 `role` 时按文件名分 */
-  studyDrop(paths: string[], id: number, role: Role | null, copy: boolean): Promise<string>
+  studyDrop(paths: string[], id: number, role: Role | null, copy: boolean): Promise<Put>
   /** 在 App 里写的笔记，id 是课件的 */
   noteRead(id: number): Promise<Note | null>
   noteSave(id: number, text: string, stamp: string | null): Promise<{ stamp: string; message: string | null }>
   noteClear(id: number): Promise<void>
   /** file 是笔记文件的编号，放进回收站 */
   noteDelete(file: number): Promise<void>
-  noteDrop(paths: string[], id: number, copy: boolean): Promise<string>
+  noteDrop(paths: string[], id: number, copy: boolean): Promise<Put>
   homework(id: number): Promise<Homework>
   homeworkReveal(id: number): Promise<void>
-  homeworkDrop(paths: string[], id: number, area: Area, copy: boolean): Promise<string>
+  homeworkDrop(paths: string[], id: number, area: Area, copy: boolean): Promise<Put>
   games(): Promise<Games>
   gameIcon(id: number): Promise<string>
   pickPicture(): Promise<string | null>
@@ -213,7 +261,7 @@ export interface Backend {
   /** null 是恢复游戏自己的图标 */
   gameSetIcon(id: number, image: string | null): Promise<void>
   gameStart(id: number): Promise<void>
-  gameAdd(paths: string[], copy: boolean): Promise<string>
+  gameAdd(paths: string[], copy: boolean): Promise<Put>
   pickGame(): Promise<string | null>
   /** null 是游戏文件夹本身 */
   gameReveal(id: number | null): Promise<void>
@@ -297,9 +345,26 @@ const tauri = (): Backend => ({
   notifyBlocked: () => invoke('notify_status'),
   notifyTest: () => invoke('notify_test'),
   workspace: () => invoke('workspace_list'),
+  workspaceFolder: (path) => invoke('workspace_folder', { path }),
+  dragOut: (path) => invoke('file_drag', { path }),
+  appDrag: (id) => invoke('app_drag', { id }),
+  gameDrag: (id) => invoke('game_drag', { id }),
+  appsGone: () => invoke('apps_gone'),
+  gamesGone: () => invoke('games_gone'),
+  gameRemove: (id) => invoke('game_remove', { id }),
   reveal: (path) => invoke('workspace_reveal', { path }),
   drop: (paths, folder, copy) => invoke('workspace_drop', { paths, folder, copy }),
   undoDrop: () => invoke('undo_drop'),
+  apps: () => invoke('apps_list'),
+  appsInstalled: () => invoke('apps_installed'),
+  appIcon: (id) => invoke('app_icon', { id }),
+  appAdd: (paths, group) => invoke('app_add', { paths, group }),
+  appAddListed: (name, listed, group) => invoke('app_add_listed', { name, listed, group }),
+  pickApp: () => pick({ title: '选择应用', filters: [{ name: '程序或快捷方式', extensions: ['exe', 'lnk', 'url'] }] }),
+  appRemove: (id) => invoke('app_remove', { id }),
+  appStart: (id) => invoke('app_start', { id }),
+  groupSave: (id, name) => invoke('app_group_save', { id, name }),
+  groupRemove: (id) => invoke('app_group_remove', { id }),
   study: () => invoke('study_list'),
   studyOpen: (path) => invoke('study_open', { path }),
   studyReveal: (path) => invoke('study_reveal', { path }),

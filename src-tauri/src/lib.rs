@@ -2,6 +2,7 @@
 compile_error!("GlassDesk 只支持 Windows");
 
 mod ai;
+mod apps;
 mod commands;
 mod dock;
 mod notices;
@@ -62,6 +63,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 
     app.manage(notices::Notices::start(&handle, &dir));
     app.manage(play::Play::start(&handle));
+    app.manage(apps::Icons::default());
 
     // 随系统启动时安静地待在边上；自己双击打开时直接展开，点通知打开的直接到那一页
     let page = std::env::args().find_map(|a| notices::page_of(&a));
@@ -150,6 +152,8 @@ pub fn run() {
             commands::bubble_ready,
             commands::bubble_done,
             commands::workspace_list,
+            commands::workspace_folder,
+            commands::file_drag,
             commands::workspace_reveal,
             commands::workspace_drop,
             commands::undo_drop,
@@ -180,12 +184,26 @@ pub fn run() {
             ai::ai_hide,
             ai::ai_reload,
             commands::panel_wide,
+            apps::apps_list,
+            apps::apps_installed,
+            apps::app_icon,
+            apps::app_add,
+            apps::app_add_listed,
+            apps::app_drag,
+            apps::apps_gone,
+            apps::app_remove,
+            apps::app_start,
+            apps::app_group_save,
+            apps::app_group_remove,
             play::games_list,
             play::game_icon,
             play::game_picture,
             play::game_set_icon,
             play::game_start,
             play::game_add,
+            play::game_drag,
+            play::games_gone,
+            play::game_remove,
             play::game_reveal,
             play::game_windows,
             play::game_exe,

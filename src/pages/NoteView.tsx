@@ -1,8 +1,10 @@
 import { useEffect, useReducer, useState } from 'react'
 import { backend, type Item } from '../backend'
+import { dragSource } from '../drop'
 import { draftOf, leave } from '../draft'
 import { Back, Book, File, Trash } from '../icons'
 import { bare } from '../todo'
+import { fail, refresh } from '../useStudy'
 
 /** 一份课件的笔记：上面自己写，下面是附上的文件。 */
 export function NoteView(props: { chapter: Item; files: Item[]; hover: boolean; attempt: (work: Promise<void>) => void; reload: () => Promise<unknown>; onBack: () => void }) {
@@ -57,7 +59,7 @@ export function NoteView(props: { chapter: Item; files: Item[]; hover: boolean; 
             {draft.error ? `${draft.error}${draft.dirty ? '。你写的还在这里，会再试' : ''}` : draft.message || (draft.dirty ? '正在保存…' : draft.exists ? '已自动保存' : '写了就会自动保存')}
           </span>
           {draft.exists && (
-            <button className="link shrink-0" onClick={() => (sure ? (setSure(false), void draft.clear().then(reload)) : setSure(true))}>
+            <button className="chip small danger shrink-0" onClick={() => (sure ? (setSure(false), void draft.clear().then(reload)) : setSure(true))}>
               {sure ? '确定放进回收站？' : '删除'}
             </button>
           )}
@@ -68,13 +70,13 @@ export function NoteView(props: { chapter: Item; files: Item[]; hover: boolean; 
         {files.length ? (
           <div className="group">
             {files.map((i) => (
-              <div key={i.path} className="row read-row">
+              <div key={i.path} className="row read-row" {...dragSource(() => backend.dragOut(i.path), fail(attempt), refresh(attempt))}>
                 <File width={18} height={18} />
-                <button title={`${i.name}\n双击打开`} onDoubleClick={() => open(i)} onClick={(e) => e.detail === 0 && open(i)}>
+                <button title={`${i.name}\n双击打开，按住可以拖出去`} onDoubleClick={() => open(i)} onClick={(e) => e.detail === 0 && open(i)}>
                   <span className="line">{i.name}</span>
                 </button>
-                <button className="!flex-none dim" title="放进回收站" aria-label={`删除 ${i.name}`} onClick={() => attempt(backend.noteDelete(i.id!))}>
-                  <Trash width={17} height={17} />
+                <button className="round small danger" title="放进回收站" aria-label={`删除 ${i.name}`} onClick={() => attempt(backend.noteDelete(i.id!))}>
+                  <Trash />
                 </button>
               </div>
             ))}

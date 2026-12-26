@@ -35,15 +35,9 @@ pub struct Contents {
     pub work: Vec<Entry>,
 }
 
-/// 作业名变成文件夹名：换掉 Windows 不允许的字符。
+/// 作业名变成文件夹名。
 fn folder_name(name: &str) -> String {
-    let clean: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '-' } else { c }).take(80).collect();
-    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    if clean.is_empty() || crate::names::check_folder_name(clean).is_err() {
-        "Assignment".into()
-    } else {
-        clean.into()
-    }
+    crate::names::safe_name(name, "Assignment")
 }
 
 impl Db {

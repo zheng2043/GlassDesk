@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState } from 'react'
 import { backend, type AppState, type Course, type Item, type Practice, type Role } from '../backend'
-import { DropToast, useFileDrop } from '../drop'
+import { DropBar, dragSource, useFileDrop } from '../drop'
 import { Back, File, Folder, Note, Plus } from '../icons'
 import { bare, offsetLabel, readyAfter, taskName } from '../todo'
-import { useStudy } from '../useStudy'
+import { fail, refresh, useStudy } from '../useStudy'
 import { FolderButton } from './FolderButton'
 import { NoteView } from './NoteView'
 
@@ -44,7 +44,7 @@ export function Study({ state, open }: { state: AppState; open: boolean }) {
   const course = data?.courses.find((c) => c.id === selected)
   const chapter = course?.items.find((i) => i.id === noting && i.role === 'chapter')
   // 目标写成「课程编号:分类」，分类为空时按文件名分；在看笔记时是「note:课件编号」
-  const { hover, message, run } = useFileDrop<string>({
+  const drop = useFileDrop<string>({
     target: (el) => {
       if (chapter) return `note:${chapter.id}`
       const role = el?.closest<HTMLElement>('[data-role]')?.dataset.role ?? ''
@@ -59,6 +59,7 @@ export function Study({ state, open }: { state: AppState; open: boolean }) {
     },
     reload: load,
   })
+  const { hover, message } = drop
   const [hoverCourse, hoverRole] = hover?.target.split(':') ?? []
 
   // 拖着文件在课程卡片上停一下就打开它，可以接着选放到哪一类
@@ -114,8 +115,8 @@ export function Study({ state, open }: { state: AppState; open: boolean }) {
           </button>
         </div>
       )}
-      {ready && !hover && !message && <p className="toast" role="status">可以做 {ready} 了，已放进待办</p>}
-      <DropToast hover={hover} to={to} message={message} canUndo={data.canUndo} onUndo={() => run(backend.undoDrop())} />
+      {ready && !hover && !message && <p className="bar" role="status"><span>可以做 {ready} 了，已放进待办</span></p>}
+      <DropBar drop={drop} to={to} />
     </div>
   )
 }
@@ -284,7 +285,7 @@ function Rows({ items, attempt, read, notes }: { items: Item[]; attempt: Attempt
         const open = () => attempt(i.dir ? backend.studyReveal(i.path) : backend.studyOpen(i.path))
         return (
           <Fragment key={i.path}>
-          <div className="row read-row" data-read={i.read || undefined}>
+          <div className="row read-row" data-read={i.read || undefined} {...dragSource(() => backend.dragOut(i.path), fail(attempt), refresh(attempt))}>
             {i.id !== null && i.role !== 'note' ? (
               <input
                 type="checkbox"
@@ -300,7 +301,7 @@ function Rows({ items, attempt, read, notes }: { items: Item[]; attempt: Attempt
               <File width={18} height={18} />
             )}
             {/* 键盘按回车时 detail 是 0，直接打开 */}
-            <button title={`${i.name}\n双击打开`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
+            <button title={`${i.name}\n双击打开，按住可以拖出去`} onDoubleClick={open} onClick={(e) => e.detail === 0 && open()}>
               <span className="line">{i.name}</span>
               {many && i.folder && <span className="dim max-w-28 truncate text-[12px]">{i.folder}</span>}
             </button>

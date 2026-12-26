@@ -8,6 +8,7 @@ use windows::{
     core::{w, Interface, BOOL, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::{CloseHandle, FreeLibrary, HANDLE, HMODULE, HWND, LPARAM, SIZE},
+        Storage::EnhancedStorage::PKEY_Link_TargetParsingPath,
         Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, HBITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS},
         System::{
             Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ},
@@ -19,14 +20,15 @@ use windows::{
                 EnumResourceNamesW, FindResourceW, LoadLibraryExW, LoadResource, LockResource, SizeofResource,
                 LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE,
             },
-            Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
+            Registry::{RegGetValueW, HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
             WindowsProgramming::GetPrivateProfileStringW,
             Threading::{GetProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION},
         },
         UI::{
             Shell::{
-                IShellItemImageFactory, IShellLinkW, SHCreateItemFromIDList, ShellExecuteExW, ShellLink, SEE_MASK_NOCLOSEPROCESS,
-                SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, SIIGBF_ICONONLY,
+                BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory, IShellLinkW, SHCreateItemFromIDList,
+                SHCreateItemFromParsingName, SHGetKnownFolderItem, SHParseDisplayName, ShellExecuteExW, ShellLink, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI,
+                SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING, SIIGBF_ICONONLY,
             },
             WindowsAndMessaging::{
                 CreateIconFromResourceEx, DestroyIcon, EnumWindows, GetIconInfo, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
@@ -51,19 +53,100 @@ fn with_com<T: Send + 'static>(f: impl FnOnce() -> windows::core::Result<T> + Se
     .map_err(|e| io::Error::other(e.message()))
 }
 
+/// Windows 应用列表里的全部应用：(名字, 编号)。商店装的应用没有普通的程序路径，只有在这里才找得到。
+pub fn installed() -> io::Result<Vec<(String, String)>> {
+    let mut all = everything()?;
+    // 开始菜单里的卸载程序和说明网页不是应用
+    all.retain(|(name, id)| !games::is_tool(name) && !id.starts_with("http"));
+    all.sort_by(|a, b| crate::names::natural(&a.0, &b.0));
+    all.dedup_by(|a, b| a.0 == b.0);
+    Ok(all)
+}
+
+pub fn listed_ids() -> io::Result<Vec<String>> {
+    Ok(everything()?.into_iter().map(|(_, id)| id).collect())
+}
+
+/// 应用列表里现在有没有它
+pub fn is_listed(id: &str) -> bool {
+    let id = listed(id);
+    with_com(move || unsafe { SHCreateItemFromParsingName::<_, _, IShellItem>(&id, None).map(|_| ()) }).is_ok()
+}
+
+/// 它指着哪个程序。商店装的没有。
+pub fn listed_target(id: &str) -> Option<PathBuf> {
+    let id = listed(id);
+    let text = with_com(move || unsafe {
+        let item: IShellItem2 = SHCreateItemFromParsingName(&id, None)?;
+        let p = item.GetString(&PKEY_Link_TargetParsingPath)?;
+        let s = p.to_string().unwrap_or_default();
+        CoTaskMemFree(Some(p.0 as *const c_void));
+        Ok(s)
+    });
+    text.ok().map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+fn everything() -> io::Result<Vec<(String, String)>> {
+    with_com(|| unsafe {
+        let list: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+        let items: IEnumShellItems = list.BindToHandler(None, &BHID_EnumItems)?;
+        let mut out = vec![];
+        loop {
+            let mut next = [None];
+            let mut n = 0;
+            items.Next(&mut next, Some(&mut n))?;
+            let [Some(item)] = next else { return Ok(out) };
+            let text = |kind| {
+                let p = item.GetDisplayName(kind).ok()?;
+                let s = p.to_string().ok();
+                CoTaskMemFree(Some(p.0 as *const c_void));
+                s
+            };
+            if let (Some(name), Some(id)) = (text(SIGDN_NORMALDISPLAY), text(SIGDN_PARENTRELATIVEPARSING)) {
+                out.push((name, id));
+            }
+        }
+    })
+}
+
+fn listed(id: &str) -> HSTRING {
+    HSTRING::from(format!("shell:AppsFolder\\{id}"))
+}
+
+/// Steam 和 Epic 的游戏在应用列表里的编号就是它的链接
+fn store_link(id: &str) -> bool {
+    ["steam://", "com.epicgames.launcher://"].iter().any(|s| id.starts_with(s))
+}
+
+/// 启动应用列表里的一个。
+pub fn launch_listed(id: &str) -> io::Result<()> {
+    start(if store_link(id) { HSTRING::from(id) } else { listed(id) }, None).map(|_| ())
+}
+
+pub fn listed_icon(id: &str) -> Option<Picture> {
+    let id = listed(id);
+    let picture = with_com(move || unsafe { item_picture(SHCreateItemFromParsingName(&id, None)?) });
+    picture.ok().map(|(w, h, px)| icon::tidy(w, h, px, true, None))
+}
+
 /// 和双击一样启动它。Windows 告诉了我们进程编号时返回，Steam 链接这类没有。
 pub fn launch(path: &Path) -> io::Result<Option<u32>> {
     let file = HSTRING::from(path.as_os_str());
     let dir = HSTRING::from(path.parent().unwrap_or(path).as_os_str());
     // 快捷方式自带起始位置，直接给的程序要在自己的文件夹里启动
     let is_exe = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    start(file, is_exe.then_some(dir))
+}
+
+fn start(file: HSTRING, dir: Option<HSTRING>) -> io::Result<Option<u32>> {
     with_com(move || unsafe {
         let mut i = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI,
+            // 这个线程马上就结束，所以要等 Windows 交接完再回来
+            fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
             lpVerb: w!("open"),
             lpFile: PCWSTR(file.as_ptr()),
-            lpDirectory: if is_exe { PCWSTR(dir.as_ptr()) } else { PCWSTR::null() },
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };
@@ -110,6 +193,49 @@ pub fn make_link(target: &Path, link: &Path) -> io::Result<()> {
         l.SetPath(&target)?;
         l.SetWorkingDirectory(&dir)?;
         l.cast::<IPersistFile>()?.Save(&link, true)
+    })
+}
+
+/// 在 `dir` 里另存一份快捷方式，返回它的文件名。原来的快捷方式或程序只读，不移动也不改。
+pub fn keep_link(from: &Path, dir: &Path, name: &str) -> io::Result<String> {
+    let kind = from.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if !["lnk", "url", "exe"].contains(&kind.as_str()) || !from.is_file() {
+        return Err(io::Error::other("这里只能放应用，要快捷方式或 .exe"));
+    }
+    std::fs::create_dir_all(dir)?;
+    let file = format!("{name}.{}", if kind == "url" { "url" } else { "lnk" });
+    if kind == "exe" {
+        make_link(from, &dir.join(&file))?;
+    } else {
+        std::fs::copy(from, dir.join(&file))?;
+    }
+    Ok(file)
+}
+
+/// 给应用列表里的一个建快捷方式，商店装的也行。Windows 自己从应用列表拖到桌面时也是这样建的。
+pub fn link_to_listed(id: &str, dir: &Path, name: &str) -> io::Result<String> {
+    let file = format!("{name}.{}", if store_link(id) { "url" } else { "lnk" });
+    if store_link(id) {
+        std::fs::write(dir.join(&file), format!("[InternetShortcut]\r\nURL={id}\r\n"))?;
+    } else {
+        link_to_item(listed(id), &dir.join(&file))?;
+    }
+    Ok(file)
+}
+
+fn link_to_item(item: HSTRING, link: &Path) -> io::Result<()> {
+    let link = HSTRING::from(link.as_os_str());
+    with_com(move || unsafe {
+        let mut id = std::ptr::null_mut();
+        SHParseDisplayName(&item, None, &mut id, 0, None)?;
+        let save = || {
+            let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            l.SetIDList(id)?;
+            l.cast::<IPersistFile>()?.Save(&link, true)
+        };
+        let saved = save();
+        CoTaskMemFree(Some(id as *const c_void));
+        saved
     })
 }
 
@@ -264,12 +390,16 @@ fn shell_picture(link: &Path) -> io::Result<Picture> {
         let id = l.GetIDList()?;
         let item: windows::core::Result<IShellItemImageFactory> = SHCreateItemFromIDList(id);
         CoTaskMemFree(Some(id as *const c_void));
-        let bmp = item?.GetImage(SIZE { cx: 96, cy: 96 }, SIIGBF_ICONONLY)?;
-        let px = pixels(bmp);
-        let _ = DeleteObject(bmp.into());
-        px.ok_or_else(windows::core::Error::from_thread)
+        item_picture(item?)
     })
     .map(|(w, h, px)| icon::tidy(w, h, px, true, None))
+}
+
+unsafe fn item_picture(item: IShellItemImageFactory) -> windows::core::Result<(usize, usize, Vec<u8>)> {
+    let bmp = item.GetImage(SIZE { cx: 96, cy: 96 }, SIIGBF_ICONONLY)?;
+    let px = pixels(bmp);
+    let _ = DeleteObject(bmp.into());
+    px.ok_or_else(windows::core::Error::from_thread)
 }
 
 /// 正在运行的程序。`with_paths` 为假时不查路径，省一点时间。
@@ -334,6 +464,17 @@ pub fn open_windows() -> Vec<(String, String)> {
     out
 }
 
+/// Epic 记着装了什么的文件夹。Epic 启动器不在时为空。
+pub fn epic_manifests() -> Option<PathBuf> {
+    let (mut buf, mut size) = ([0u16; 1024], 2048u32);
+    let key = w!(r"com.epicgames.launcher\shell\open\command");
+    unsafe { RegGetValueW(HKEY_CLASSES_ROOT, key, PCWSTR::null(), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut c_void), Some(&mut size)) }.ok().ok()?;
+    let command = wide(&buf).to_string_lossy().into_owned();
+    let exe = command.trim_start().strip_prefix('"').and_then(|c| c.split('"').next()).or(command.split(".exe").next()).map(str::to_string)?;
+    let exe = if exe.to_lowercase().ends_with(".exe") { exe } else { format!("{exe}.exe") };
+    Path::new(&exe).is_file().then(|| Some(PathBuf::from(std::env::var_os("ProgramData")?).join(r"Epic\EpicGamesLauncher\Data\Manifests")))?
+}
+
 pub fn steam_root() -> Option<PathBuf> {
     let (mut buf, mut size) = ([0u16; 600], 1200u32);
     unsafe {
@@ -379,6 +520,42 @@ mod tests {
             use windows::Win32::System::Threading::{TerminateProcess, PROCESS_TERMINATE};
             unsafe { TerminateProcess(OpenProcess(PROCESS_TERMINATE, false, p.pid).unwrap(), 0).unwrap() };
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeping_an_app_leaves_the_original_alone() {
+        let dir = std::env::temp_dir().join(format!("gd-keep-{}", std::process::id()));
+        let own = dir.join("own");
+        std::fs::create_dir_all(dir.join("folder.exe")).unwrap();
+        let exe = PathBuf::from(r"C:\windows\system32\notepad.exe");
+        let desk = dir.join("记事本.lnk");
+        make_link(&exe, &desk).unwrap();
+        let url = dir.join("网站.url");
+        std::fs::write(&url, "[InternetShortcut]\r\nURL=https://example.com/\r\n").unwrap();
+        let before = [&exe, &desk, &url].map(|p| std::fs::read(p).unwrap());
+
+        assert_eq!(keep_link(&desk, &own, "1").unwrap(), "1.lnk");
+        assert_eq!(keep_link(&exe, &own, "2").unwrap(), "2.lnk");
+        assert_eq!(keep_link(&url, &own, "3").unwrap(), "3.url");
+        assert!([&exe, &desk, &url].map(|p| std::fs::read(p).unwrap()) == before, "原来的都没动");
+        // 桌面上的删掉以后，自己存的那份还指着同一个程序
+        std::fs::remove_file(&desk).unwrap();
+        for l in ["1.lnk", "2.lnk"] {
+            let target = read_link(&own.join(l)).unwrap().target;
+            assert!(target.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()), "{target:?}");
+        }
+        assert_eq!(url_field(&own.join("3.url"), "URL").as_deref(), Some("https://example.com/"));
+        for bad in [dir.join("没有.lnk"), dir.join("folder.exe"), dir.join("own")] {
+            assert!(keep_link(&bad, &own, "9").is_err());
+        }
+        // 给应用列表里的建快捷方式走的是另一条路，这里拿一个普通程序来试
+        let made = own.join("4.lnk");
+        link_to_item(HSTRING::from(exe.as_os_str()), &made).unwrap();
+        assert!(read_link(&made).unwrap().target.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy()));
+        assert!(link_to_item(HSTRING::from(dir.join("没有.exe").as_os_str()), &own.join("5.lnk")).is_err());
+        // 读不到应用列表时给出错误，不会崩
+        let _ = installed();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

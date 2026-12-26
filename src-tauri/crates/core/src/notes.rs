@@ -235,6 +235,47 @@ mod tests {
     }
 
     #[test]
+    fn dragging_a_lecture_out_and_back_loses_nothing() {
+        let mut r = Root::new("out");
+        r.file("A/tutorial/tut1.pdf", "t1");
+        let desk = std::env::temp_dir().join(format!("gd-notes-desk-{}", std::process::id()));
+        fs::create_dir_all(&desk).unwrap();
+        let (l1, t1) = (r.item("lecture1.pdf").id.unwrap(), r.item("tut1.pdf").id.unwrap());
+        r.1.mark_read(l1, true).unwrap();
+        r.1.set_link(t1, &[l1]).unwrap();
+        r.save(l1, "要背的", None);
+        let whole = |r: &mut Root| {
+            let l = r.item("lecture1.pdf");
+            let t = r.item("tut1.pdf").link.unwrap();
+            (l.id, l.read, t.chapters, r.item("lecture1 notes.txt").note_of, r.text(l1))
+        };
+        let before = whole(&mut r);
+        assert_eq!(before, (Some(l1), true, vec![l1], vec![l1], Some("要背的".into())));
+
+        // 拖到桌面，面板照常刷新；再从桌面拖回来，放到同一个或别的子文件夹
+        for back in ["A/lecture", "A/lecture/week 1"] {
+            let here = r.item("lecture1.pdf").path;
+            let out = desk.join("lecture1.pdf");
+            fs::rename(&here, &out).unwrap();
+            for _ in 0..2 {
+                assert!(r.items().iter().all(|i| i.name != "lecture1.pdf"));
+            }
+            fs::create_dir_all(r.0.join(back)).unwrap();
+            assert!(matches!(files::put(&out, &r.0.join(back), false).unwrap(), files::Dropped::Done(_)));
+            assert_eq!(whole(&mut r), before, "{back}");
+        }
+        // 拖去别的盘是复制，绕一圈回来的是另一个文件，也认得
+        let here = r.item("lecture1.pdf").path;
+        let (bytes, time) = (fs::read(&here).unwrap(), fs::metadata(&here).unwrap().modified().unwrap());
+        fs::remove_file(&here).unwrap();
+        r.items();
+        let again = r.file("A/lecture/lecture1.pdf", std::str::from_utf8(&bytes).unwrap());
+        fs::File::options().write(true).open(&again).unwrap().set_modified(time).unwrap();
+        assert_eq!(whole(&mut r), before);
+        let _ = fs::remove_dir_all(&desk);
+    }
+
+    #[test]
     fn never_writes_over_what_someone_else_wrote() {
         let mut r = Root::new("conflict");
         let (l1, l2) = (r.item("lecture1.pdf").id.unwrap(), r.item("lecture2.pdf").id.unwrap());

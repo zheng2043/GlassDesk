@@ -6,6 +6,7 @@ use crate::{
     Store,
 };
 use glassdesk_core::{
+    drag_out::Kind,
     autohide::OpenedBy,
     db::{Assignment, Exam, Term},
     files::{self, Dropped, Entry},
@@ -206,12 +207,12 @@ pub fn bubble_done(dock: State<'_, Arc<Dock>>, open: bool) {
 }
 
 fn workspace(store: &Store) -> Result<PathBuf, String> {
-    let root = store.db().get("workspace_root").ok_or("还没有选择 Workspace 文件夹")?;
+    let root = store.db().get("workspace_root").ok_or("还没有选择工作台文件夹")?;
     let root = PathBuf::from(root);
     if root.is_dir() {
         Ok(root)
     } else {
-        Err("找不到 Workspace 文件夹，可能被移动或改名了".into())
+        Err("找不到工作台文件夹，可能被移动或改名了".into())
     }
 }
 
@@ -219,15 +220,13 @@ fn workspace(store: &Store) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     entries: Vec<Entry>,
-    can_undo: bool,
 }
 
 #[tauri::command(async)]
 pub fn workspace_list(store: State<'_, Store>) -> Result<Workspace, String> {
     let root = workspace(&store)?;
     let entries = files::list(&root).map_err(|e| format!("读不了这个文件夹：{e}"))?;
-    let can_undo = !store.db().last_ops()?.is_empty();
-    Ok(Workspace { entries, can_undo })
+    Ok(Workspace { entries })
 }
 
 /// `path` 必须在 `root` 里面；为空时指 `root` 本身。
@@ -241,6 +240,20 @@ fn inside(root: &Path, path: Option<&Path>) -> Result<PathBuf, String> {
     }
 }
 
+/// 工作台里的一个子文件夹，在面板里直接展开看。
+#[tauri::command(async)]
+pub fn workspace_folder(store: State<'_, Store>, path: PathBuf) -> Result<Vec<Entry>, String> {
+    let dir = inside(&workspace(&store)?, Some(&path))?;
+    files::list(&dir).map_err(|e| format!("读不了这个文件夹：{e}"))
+}
+
+/// 把工作台或课程里的一个文件拖出面板，松手后才返回。
+#[tauri::command(async)]
+pub fn file_drag(store: State<'_, Store>, dock: State<'_, Arc<Dock>>, path: PathBuf) -> Result<(), String> {
+    let path = inside(&study_root(&store)?, Some(&path)).or_else(|_| inside(&workspace(&store)?, Some(&path)))?;
+    dock.drag_out(path, Kind::File)
+}
+
 #[tauri::command(async)]
 pub fn workspace_reveal(store: State<'_, Store>, path: Option<PathBuf>) -> Result<(), String> {
     let target = inside(&workspace(&store)?, path.as_deref())?;
@@ -252,9 +265,17 @@ pub fn copy_key_down() -> bool {
     win32::ctrl_down()
 }
 
+/// 放完以后给界面的
+#[derive(Serialize)]
+pub struct Put {
+    pub said: String,
+    /// 这次真的放进了东西，可以撤销
+    pub undo: bool,
+}
+
 /// 把每个文件放进各自的文件夹，返回给用户看的一句话。部分失败时，成功的照样保留，并说明哪些没动。
 /// `label` 说明一个文件夹在界面上叫什么，不需要说明时返回空。
-fn put_all(store: &Store, items: Vec<(PathBuf, PathBuf)>, copy: bool, label: impl Fn(&Path) -> String) -> Result<String, String> {
+fn put_all(store: &Store, items: Vec<(PathBuf, PathBuf)>, copy: bool, label: impl Fn(&Path) -> String) -> Result<Put, String> {
     put_each(store, items, copy, label).map(|(said, _)| said)
 }
 
@@ -264,7 +285,7 @@ fn put_each(
     items: Vec<(PathBuf, PathBuf)>,
     copy: bool,
     label: impl Fn(&Path) -> String,
-) -> Result<(String, Vec<PathBuf>), String> {
+) -> Result<(Put, Vec<PathBuf>), String> {
     let mut there = vec![];
     let (mut done, mut same, mut failed) = (vec![], 0, vec![]);
     let mut into: BTreeMap<String, usize> = BTreeMap::new();
@@ -288,14 +309,19 @@ fn put_each(
     let mut parts = vec![];
     if !done.is_empty() {
         let verb = if copy { "复制" } else { "移入" };
-        let places: Vec<_> = into.iter().map(|(dir, n)| format!("{dir} {n} 项").trim_start().to_string()).collect();
+        // 只有一个时直接说名字，好认
+        let what = |n: usize| match &done[..] {
+            [op] => Path::new(&op.src).file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            _ => format!("{n} 项"),
+        };
+        let places: Vec<_> = into.iter().map(|(dir, n)| format!("{dir} {}", what(*n)).trim_start().to_string()).collect();
         parts.push(format!("已{verb} {}", places.join("、")));
     }
     if same > 0 {
         parts.push(format!("{same} 项已经在里面，没有动"));
     }
     parts.extend(failed.into_iter().map(|f| format!("没放进去 {f}")));
-    Ok((parts.join("；"), there))
+    Ok((Put { said: parts.join("；"), undo: !done.is_empty() }, there))
 }
 
 #[tauri::command(async)]
@@ -304,7 +330,7 @@ pub fn workspace_drop(
     paths: Vec<PathBuf>,
     folder: Option<PathBuf>,
     copy: bool,
-) -> Result<String, String> {
+) -> Result<Put, String> {
     let dir = inside(&workspace(&store)?, folder.as_deref())?;
     put_all(&store, paths.into_iter().map(|p| (p, dir.clone())).collect(), copy, |_| String::new())
 }
@@ -322,16 +348,13 @@ fn study_root(store: &Store) -> Result<PathBuf, String> {
 #[serde(rename_all = "camelCase")]
 pub struct Study {
     courses: Vec<Course>,
-    can_undo: bool,
 }
 
 #[tauri::command(async)]
 pub fn study_list(store: State<'_, Store>) -> Result<Study, String> {
     let root = study_root(&store)?;
-    let mut db = store.db();
-    let courses = db.study(&root)?;
-    let can_undo = !db.last_ops()?.is_empty();
-    Ok(Study { courses, can_undo })
+    let courses = store.db().study(&root)?;
+    Ok(Study { courses })
 }
 
 /// 能直接打开的只有文档；程序和脚本改成在文件夹里显示，免得点错就运行了。
@@ -428,7 +451,7 @@ pub fn study_drop(
     id: i64,
     role: Option<Role>,
     copy: bool,
-) -> Result<String, String> {
+) -> Result<Put, String> {
     let course = course(&store, id)?;
     let mut items = vec![];
     for p in paths {
@@ -467,7 +490,7 @@ pub fn note_delete(store: State<'_, Store>, file: i64) -> Result<(), String> {
 
 /// 把自己的文件放进笔记文件夹，记在这份课件名下。
 #[tauri::command(async)]
-pub fn note_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, copy: bool) -> Result<String, String> {
+pub fn note_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, copy: bool) -> Result<Put, String> {
     if paths.iter().any(|p| p.is_dir()) {
         return Err("笔记只能放文件，不能放文件夹".into());
     }
@@ -493,22 +516,35 @@ pub fn homework_reveal(store: State<'_, Store>, id: i64) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn homework_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, area: Area, copy: bool) -> Result<String, String> {
+pub fn homework_drop(store: State<'_, Store>, paths: Vec<PathBuf>, id: i64, area: Area, copy: bool) -> Result<Put, String> {
     let root = study_root(&store)?;
     let dir = store.db().homework_area(&root, id, area)?;
     let label = if area == Area::Questions { "题目" } else { "我的作业" };
     put_all(&store, paths.into_iter().map(|p| (p, dir.clone())).collect(), copy, |_| label.into())
 }
 
+#[derive(Serialize)]
+pub struct Undone {
+    /// 放回原处的
+    back: usize,
+    /// 当时是复制进来的，副本进了回收站
+    binned: usize,
+    /// 没撤成的，带着原因
+    failed: Vec<String>,
+    /// 没撤成的里有等一下能再试的
+    again: bool,
+}
+
 #[tauri::command(async)]
-pub fn undo_drop(store: State<'_, Store>) -> Result<String, String> {
+pub fn undo_drop(store: State<'_, Store>) -> Result<Undone, String> {
     let ops = store.db().last_ops()?;
-    let (mut done, mut failed) = (0, vec![]);
+    let (mut back, mut binned, mut failed, mut again) = (0, 0, vec![], false);
     for op in &ops {
         // 文件正被别的程序占用时留着记录，关掉后还能再撤；其他原因不会好转，不再挡住更早的记录
         let mut retry = false;
         match files::undo(op) {
-            Ok(()) => done += 1,
+            Ok(()) if op.moved => back += 1,
+            Ok(()) => binned += 1,
             Err(e) => {
                 retry = matches!(e.raw_os_error(), Some(5 | 32 | 33));
                 let name = Path::new(&op.dst).file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -516,11 +552,10 @@ pub fn undo_drop(store: State<'_, Store>) -> Result<String, String> {
                 failed.push(format!("{name}：{why}"));
             }
         }
+        again |= retry;
         if !retry {
             store.db().mark_undone(op.id)?;
         }
     }
-    let mut parts = vec![format!("已撤销 {done} 项")];
-    parts.extend(failed.into_iter().map(|f| format!("没撤销 {f}")));
-    Ok(parts.join("；"))
+    Ok(Undone { back, binned, failed, again })
 }
