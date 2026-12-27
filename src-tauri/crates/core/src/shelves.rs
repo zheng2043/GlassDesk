@@ -102,17 +102,18 @@ impl Db {
 
     /// 一个分组的文件夹，没有就建好。另外返回是不是整个被删掉、重新建的。
     fn shelf_dir(&self, root: &Path, s: &Shelf, all: &[Shelf]) -> Result<(PathBuf, bool)> {
+        let taken = |n: &str| all.iter().any(|o| o.id != s.id && o.folder.as_deref().is_some_and(|f| same(f, n)));
         if let Some(dir) = s.folder.as_ref().map(|f| root.join(f)) {
             if dir.is_dir() {
                 return Ok((dir, false));
             }
             // 在资源管理器里改了名，分组跟着改
-            if let Some(dir) = same_folder(root, s.disk.as_deref()) {
+            // 有的磁盘会把删掉的文件夹的编号给新建的用，已经是别的分组的就不算
+            if let Some(dir) = same_folder(root, s.disk.as_deref()).filter(|d| !taken(&name_of(d))) {
                 self.keep_shelf(s.id, &name_of(&dir), &dir)?;
                 return Ok((dir, false));
             }
         }
-        let taken = |n: &str| all.iter().any(|o| o.id != s.id && o.folder.as_deref().is_some_and(|f| same(f, n)));
         let wanted = safe_name(&s.name, "分组");
         let free = |n: &String| !taken(n) && !root.join(n).is_file();
         let name = (1..).map(|n| if n == 1 { wanted.clone() } else { format!("{wanted} ({n})") }).find(free).unwrap();
