@@ -102,6 +102,8 @@ struct Inner {
     open: bool,
     auto: AutoHide,
     zone: Rect,
+    /// 比 zone 大一圈，鼠标离开它就收起
+    near: Rect,
     pill: Option<Rect>,
     fullscreen: Fullscreen,
     closed_at: Option<Instant>,
@@ -181,8 +183,9 @@ impl Dock {
             panel_hwnd,
             inner: Mutex::new(Inner {
                 open: false,
-                auto: AutoHide::new(OpenedBy::FileDrag),
+                auto: AutoHide::new(),
                 zone: Rect { x: 0, y: 0, w: 0, h: 0 },
+                near: Rect { x: 0, y: 0, w: 0, h: 0 },
                 pill: None,
                 fullscreen: Fullscreen::No,
                 closed_at: None,
@@ -268,10 +271,11 @@ impl Dock {
             let was = s.open;
             // 已经展开时，拖文件不能把「点到别处才收起」降级
             if !was || by == OpenedBy::Focus {
-                s.auto = AutoHide::new(by);
+                s.auto = AutoHide::new();
             }
             s.open = true;
             s.zone = geometry::keep_open_zone(&monitor, edge, pos, s.shape);
+            s.near = geometry::leave_zone(&monitor, edge, pos, s.shape);
             s.suspended = false;
             was
         };
@@ -359,6 +363,8 @@ impl Dock {
             let mut s = self.lock();
             let from = std::mem::replace(&mut s.shape, shape);
             s.zone = geometry::keep_open_zone(&m, edge, pos, shape);
+            s.near = geometry::leave_zone(&m, edge, pos, shape);
+            s.auto.resized();
             if !s.open {
                 return;
             }
@@ -466,6 +472,8 @@ impl Dock {
             let mut s = self.lock();
             s.pill = None;
             s.zone = geometry::keep_open_zone(&m, edge, pos, s.shape);
+            s.near = geometry::leave_zone(&m, edge, pos, s.shape);
+            s.auto.resized();
             s.open.then_some(s.shape)
         };
         if let Some(shape) = open {
@@ -546,7 +554,7 @@ impl Dock {
         let input = (cursor, win32::last_input());
         let (close, moved_behind) = {
             let mut s = self.lock();
-            let zone = s.zone;
+            let (zone, near) = (s.zone, s.near);
             // 鼠标没动，却有新的输入，就是在打字。网页里的输入框看不到，只能这样认
             let before = std::mem::replace(&mut s.input, input);
             let typing = crate::ai::shown() && front == self.panel_hwnd && before.0 == input.0 && before.1 != input.1;
@@ -554,6 +562,7 @@ impl Dock {
             let close = s.auto.tick(Input {
                 now_ms: self.started.elapsed().as_millis() as u64,
                 cursor_inside: over_ours || cursor.is_some_and(|(x, y)| zone.contains(x, y)),
+                cursor_near: over_ours || cursor.is_some_and(|(x, y)| near.contains(x, y)),
                 focused: front == self.panel_hwnd,
                 hold: self.hold.load(SeqCst),
                 pinned: self.pinned.load(SeqCst),

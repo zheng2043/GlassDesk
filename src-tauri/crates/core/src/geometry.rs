@@ -66,6 +66,8 @@ const BESIDE_MIN_W: f64 = 380.0;
 const BESIDE_GAP: f64 = 14.0;
 /// 气泡展开时会先超出一点再弹回来，窗口在远离屏幕边的那一侧多留一些
 const SWELL: f64 = 28.0;
+/// 鼠标离面板多远算走开，大约一个半图标
+const LEAVE_RANGE: f64 = 60.0;
 /// 面板四周留给阴影的透明边。和面板到屏幕边缘的距离相等，窗口因此正好贴到屏幕边上，
 /// 滑入动画画在网页里也不会穿到隔壁屏幕。
 pub const PANEL_MARGIN: f64 = 20.0;
@@ -275,8 +277,17 @@ pub fn pill_rect(m: &Monitor, edge: Edge, pos: f64) -> Rect {
 
 /// 鼠标在这个范围内就算还在面板上：面板和旁边的 AI 四周留一点余量，并一直延伸到屏幕边缘。
 pub fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
+    around(m, edge, pos, shape, 10.0)
+}
+
+/// 鼠标离开这个范围就收起。比面板大一圈，手抖出去一点不会收。
+pub fn leave_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
+    around(m, edge, pos, shape, LEAVE_RANGE)
+}
+
+fn around(m: &Monitor, edge: Edge, pos: f64, shape: Shape, pad: f64) -> Rect {
     let r = layout(m, edge, pos).body(shape);
-    let pad = px(10.0, m.scale);
+    let pad = px(pad, m.scale);
     let (left, right) = match edge {
         Edge::Left => (m.full.x, r.right() + pad),
         Edge::Right => (r.x - pad, m.full.right()),
@@ -432,6 +443,10 @@ mod tests {
         let p = pill_rect(&m, Edge::Right, 0.5);
         assert!(z.contains(1919, p.y + 10));
         assert!(!z.contains(1000, p.y + 10));
+        let far = leave_zone(&m, Edge::Right, 0.5, Shape::Off);
+        let panel = layout(&m, Edge::Right, 0.5).narrow;
+        assert!(!z.contains(panel.x - 40, p.y) && far.contains(panel.x - 40, p.y) && !far.contains(panel.x - 61, p.y));
+        assert!(far.contains(1919, p.y) && far.contains(1700, panel.y - 40) && !far.contains(1700, panel.y - 61));
         // AI 在旁边时，鼠标在它上面也不收起
         assert!(keep_open_zone(&m, Edge::Right, 0.5, Shape::Side).contains(1000, p.y + 10));
         assert!(!keep_open_zone(&m, Edge::Right, 0.5, Shape::Below).contains(1000, p.y + 10));
