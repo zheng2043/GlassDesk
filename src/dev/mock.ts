@@ -655,6 +655,16 @@ function paintWall(kind: string) {
   c.height = innerHeight
   c.style.cssText = 'position:fixed;inset:0;z-index:-1'
   const g = c.getContext('2d')!
+  // 说明文档里的图用这两种：一个颜色，只有很淡的明暗
+  const calm = { dusk: ['#39434f', '#232a33'], mist: ['#eef1f3', '#cfd7dd'] }[kind]
+  if (calm) {
+    const shade = g.createLinearGradient(0, 0, c.width * 0.5, c.height)
+    calm.forEach((colour, n) => shade.addColorStop(n, colour))
+    g.fillStyle = shade
+    g.fillRect(0, 0, c.width, c.height)
+    document.body.append(c)
+    return
+  }
   g.fillStyle = kind === 'bright' ? '#f4f6fa' : kind === 'spring' ? '#cfe6ff' : kind === 'color' ? '#1b2f6b' : '#050505'
   g.fillRect(0, 0, c.width, c.height)
   g.filter = 'blur(14px)'
