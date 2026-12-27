@@ -164,6 +164,7 @@ pub fn run() {
             commands::workspace_folder,
             commands::file_drag,
             commands::workspace_reveal,
+            commands::recycle_bin,
             commands::workspace_drop,
             commands::undo_drop,
             commands::note_read,

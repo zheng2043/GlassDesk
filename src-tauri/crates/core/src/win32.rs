@@ -307,6 +307,11 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
     explorer.spawn().map(|_| ())
 }
 
+/// 打开系统的回收站窗口，在里面右键「还原」，文件就回到原来的地方。
+pub fn open_recycle_bin() -> std::io::Result<()> {
+    std::process::Command::new("explorer.exe").arg("shell:RecycleBinFolder").spawn().map(|_| ())
+}
+
 pub fn ctrl_down() -> bool {
     unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x11) < 0 }
 }

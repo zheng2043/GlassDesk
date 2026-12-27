@@ -323,6 +323,8 @@ export interface Backend {
   /** 把没用的快捷方式放进回收站，时长留着 */
   gameRemove(id: number): Promise<void>
   reveal(path: string | null): Promise<void>
+  /** 打开 Windows 的回收站 */
+  recycleBin(): Promise<void>
   /** 把原来就在工作台文件夹里的移进 Files */
   workspaceTidy(): Promise<Put>
   drop(paths: string[], folder: string | null, copy: boolean): Promise<Put>
@@ -486,6 +488,7 @@ const tauri = (): Backend => ({
   gamesGone: () => invoke('games_gone'),
   gameRemove: (id) => invoke('game_remove', { id }),
   reveal: (path) => invoke('workspace_reveal', { path }),
+  recycleBin: () => invoke('recycle_bin'),
   drop: (paths, folder, copy) => invoke('workspace_drop', { paths, folder, copy }),
   undoDrop: () => invoke('undo_drop'),
   apps: () => invoke('apps_list'),

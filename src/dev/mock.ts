@@ -317,6 +317,7 @@ export function mock(): Backend {
     },
     appsReveal: async (g) => void log('appsReveal', g),
     reveal: async (p) => void log('reveal', p),
+    recycleBin: async () => void log('recycleBin'),
     drop: async (paths, folder, copy) => {
       log('drop', paths, folder, copy)
       if (paths[0].includes('same')) return { said: '1 项已经在里面，没有动', undo: false }

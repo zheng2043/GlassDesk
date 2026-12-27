@@ -421,6 +421,11 @@ pub fn workspace_reveal(store: State<'_, Store>, path: Option<PathBuf>) -> Resul
     win32::reveal(&target).map_err(|e| e.to_string())
 }
 
+#[tauri::command(async)]
+pub fn recycle_bin() -> Result<(), String> {
+    win32::open_recycle_bin().map_err(|e| format!("打不开回收站：{e}"))
+}
+
 #[tauri::command]
 pub fn copy_key_down() -> bool {
     win32::ctrl_down()

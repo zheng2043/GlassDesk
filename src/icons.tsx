@@ -23,6 +23,8 @@ export const Back = icon('M14.5 6 8.5 12l6 6')
 export const Folder = icon('M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7Z')
 export const Plus = icon('M12 5v14M5 12h14')
 export const Trash = icon('M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7')
+/** 回收站：桶里往上的箭头是拿回来，和删除的那个分开 */
+export const Bin = icon('M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M12 16.5V11M9.9 13l2.1-2.1 2.1 2.1')
 export const Chat = icon('M12 4c4.7 0 8.5 3.1 8.5 7s-3.8 7-8.5 7c-1 0-2-.1-2.9-.4L4.5 20l1.2-3.7C4.3 15 3.5 13.1 3.5 11c0-3.9 3.8-7 8.5-7ZM8.5 11h.01M12 11h.01M15.5 11h.01')
 export const Reload = icon('M19 12a7 7 0 1 1-2.1-5M17.5 3.5V7.5h-4')
 export const Collapse = icon('M5 12h13M13 7l5 5-5 5')

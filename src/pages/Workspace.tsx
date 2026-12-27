@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react'
 import { backend, type AppState, type Entry, type Workspace as Data } from '../backend'
 import { DropBar, dragSource, useFileDrop } from '../drop'
 import { Fold } from '../Fold'
-import { Chevron, File, Folder } from '../icons'
+import { Bin, Chevron, File, Folder } from '../icons'
 import { Shelf } from '../Shelf'
 import { FolderButton } from './FolderButton'
 import { useApps } from './Life'
@@ -84,12 +84,18 @@ export function Workspace({ state, open }: { state: AppState; open: boolean }) {
           count={data?.entries.length}
           settings={state.settings}
           actions={
-            root && (
-              <button className="chip small" title={`打开 ${root}`} onClick={() => void backend.reveal(null).catch(say)}>
-                <Folder width={15} height={15} />
-                <span className="line max-w-36">{name}</span>
+            <>
+              <button className="chip small" title="打开 Windows 回收站，找回删掉的文件" onClick={() => void backend.recycleBin().catch(say)}>
+                <Bin width={15} height={15} />
+                回收站
               </button>
-            )
+              {root && (
+                <button className="chip small" title={`打开 ${root}`} onClick={() => void backend.reveal(null).catch(say)}>
+                  <Folder width={15} height={15} />
+                  <span className="line max-w-36">{name}</span>
+                </button>
+              )}
+            </>
           }
         >
           {!root && (
