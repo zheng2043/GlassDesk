@@ -69,6 +69,19 @@ pub fn cursor_pos() -> Option<(i32, i32)> {
     unsafe { GetCursorPos(&mut p) }.ok().map(|_| (p.x, p.y))
 }
 
+/// 鼠标下面的窗口属于谁。下拉列表这类弹出的小窗口也算它们主人的。
+pub fn owner_at(x: i32, y: i32) -> isize {
+    owner_of(unsafe { WindowFromPoint(POINT { x, y }) }.0 as isize)
+}
+
+/// 最近一次按键或动鼠标的时刻。只有时刻，不知道按了什么。
+pub fn last_input() -> u32 {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut i = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let _ = unsafe { GetLastInputInfo(&mut i) };
+    i.dwTime
+}
+
 /// 移动窗口并保持置顶，不抢走别的程序的焦点。
 pub fn place(h: isize, r: Rect, show: bool) {
     let mut flags = SWP_NOACTIVATE;

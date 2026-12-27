@@ -164,7 +164,7 @@ export function Panel() {
           <div className="glass-veil" />
         </div>
         <Header phase={phase} now={now}>
-          <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，不自动收起'} onClick={togglePin}>
+          <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，鼠标移开也不收起'} onClick={togglePin}>
             <Pin />
           </button>
           {!welcome && (

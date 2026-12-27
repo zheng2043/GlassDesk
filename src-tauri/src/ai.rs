@@ -270,6 +270,12 @@ thread_local! {
 }
 /// 面板现在停在内嵌的 AI 页上
 static WANTED: AtomicBool = AtomicBool::new(false);
+
+/// 对话正显示着。
+pub fn shown() -> bool {
+    WANTED.load(SeqCst)
+}
+
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 fn tell(ai: Ai, state: &'static str, message: impl Into<String>) {

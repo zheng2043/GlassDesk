@@ -121,6 +121,10 @@ struct Inner {
     shape: Shape,
     /// 正在动时窗口留出的那一块
     way: Option<Rect>,
+    /// 上次看到的鼠标位置和按键时刻，用来看出正在打字
+    input: (Option<(i32, i32)>, u32),
+    /// 还没做完第一次设置
+    welcome: bool,
 }
 
 pub struct Dock {
@@ -191,6 +195,8 @@ impl Dock {
                 opened: None,
                 shape: Shape::Off,
                 way: None,
+                input: (None, 0),
+                welcome: false,
             }),
             wake: Condvar::new(),
             motion: AtomicU64::new(0),
@@ -255,8 +261,10 @@ impl Dock {
         }
         let Some((monitor, edge, pos)) = self.place() else { return };
         self.close_bubble();
+        let welcome = self.setting("onboarded").is_none();
         let was_open = {
             let mut s = self.lock();
+            s.welcome = welcome;
             let was = s.open;
             // 已经展开时，拖文件不能把「点到别处才收起」降级
             if !was || by == OpenedBy::Focus {
@@ -530,17 +538,28 @@ impl Dock {
 
     fn watch_open(self: &Arc<Self>) {
         // 在 AI 网页里选文件时弹的窗口属于面板，不算离开
-        let front = win32::owner_of(win32::foreground());
+        let top = win32::foreground();
+        let front = win32::owner_of(top);
+        let dialog = front == self.panel_hwnd && top != self.panel_hwnd;
+        let cursor = win32::cursor_pos();
+        let over_ours = cursor.is_some_and(|(x, y)| win32::owner_at(x, y) == self.panel_hwnd);
+        let input = (cursor, win32::last_input());
         let (close, moved_behind) = {
             let mut s = self.lock();
             let zone = s.zone;
+            // 鼠标没动，却有新的输入，就是在打字。网页里的输入框看不到，只能这样认
+            let before = std::mem::replace(&mut s.input, input);
+            let typing = crate::ai::shown() && front == self.panel_hwnd && before.0 == input.0 && before.1 != input.1;
+            let busy = dialog || s.welcome;
             let close = s.auto.tick(Input {
                 now_ms: self.started.elapsed().as_millis() as u64,
-                cursor_inside: win32::cursor_pos().is_some_and(|(x, y)| zone.contains(x, y)),
+                cursor_inside: over_ours || cursor.is_some_and(|(x, y)| zone.contains(x, y)),
                 focused: front == self.panel_hwnd,
                 hold: self.hold.load(SeqCst),
                 pinned: self.pinned.load(SeqCst),
                 mouse_down: win32::mouse_down(),
+                typing,
+                busy,
             });
             let changed = s.behind != front && front != self.panel_hwnd && front != 0;
             if changed {
