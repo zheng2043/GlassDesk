@@ -8,16 +8,20 @@ use std::{
 pub enum Ai {
     Claude,
     ChatGpt,
+    Doubao,
+    DeepSeek,
 }
 
 impl Ai {
-    pub const ALL: [Ai; 2] = [Ai::Claude, Ai::ChatGpt];
+    pub const ALL: [Ai; 4] = [Ai::Claude, Ai::ChatGpt, Ai::Doubao, Ai::DeepSeek];
 
     /// 设置、命令行和存登录状态的文件夹都用这个名字，不能改
     pub fn id(self) -> &'static str {
         match self {
             Ai::Claude => "claude",
             Ai::ChatGpt => "chatgpt",
+            Ai::Doubao => "doubao",
+            Ai::DeepSeek => "deepseek",
         }
     }
 
@@ -29,6 +33,8 @@ impl Ai {
         match self {
             Ai::Claude => "Claude",
             Ai::ChatGpt => "ChatGPT",
+            Ai::Doubao => "豆包",
+            Ai::DeepSeek => "DeepSeek",
         }
     }
 
@@ -36,6 +42,8 @@ impl Ai {
         match self {
             Ai::Claude => "https://claude.ai/new",
             Ai::ChatGpt => "https://chatgpt.com/",
+            Ai::Doubao => "https://www.doubao.com/chat/",
+            Ai::DeepSeek => "https://chat.deepseek.com/",
         }
     }
 
@@ -44,6 +52,9 @@ impl Ai {
         match self {
             Ai::Claude => &["claude.ai", "claude.com", "anthropic.com"],
             Ai::ChatGpt => &["chatgpt.com", "openai.com", "login.live.com", "login.microsoftonline.com"],
+            // 在国外打开豆包时，它会问要不要改用自家的海外版 Dola；抖音和微信只放行扫码登录那一页
+            Ai::Doubao => &["doubao.com", "dola.com", "open.douyin.com"],
+            Ai::DeepSeek => &["deepseek.com", "open.weixin.qq.com"],
         }
     }
 }
@@ -148,6 +159,23 @@ mod tests {
         }
         for out in ["https://claude.ai/", "https://chatgpt.com.evil.com/", "https://fakeopenai.com/"] {
             assert_eq!(decide(Ai::ChatGpt, out), Go::Browser, "{out}");
+        }
+        for here in ["https://www.doubao.com/chat/", "https://www.dola.com/chat", "https://open.douyin.com/platform/oauth/connect"] {
+            assert_eq!(decide(Ai::Doubao, here), Go::Here, "{here}");
+            assert_eq!(decide(Ai::DeepSeek, here), Go::Browser, "{here}");
+        }
+        for here in ["https://chat.deepseek.com/sign_in", "https://open.weixin.qq.com/connect/qrconnect"] {
+            assert_eq!(decide(Ai::DeepSeek, here), Go::Here, "{here}");
+            assert_eq!(decide(Ai::Doubao, here), Go::Browser, "{here}");
+        }
+        // 只放行登录那一页，抖音和微信别的地方照样交给浏览器
+        for (ai, out) in [(Ai::Doubao, "https://www.douyin.com/"), (Ai::Doubao, "https://notdoubao.com/"), (Ai::DeepSeek, "https://mp.weixin.qq.com/s/1"), (Ai::DeepSeek, "https://deepseek.com.evil.com/")] {
+            assert_eq!(decide(ai, out), Go::Browser, "{out}");
+        }
+        for ai in Ai::ALL {
+            assert_eq!(decide(ai, ai.home()), Go::Here);
+            assert_eq!(decide(ai, "https://accounts.google.com/gsi/select"), Go::NoEmbed);
+            assert_eq!(Ai::of(ai.id()), Some(ai));
         }
     }
 

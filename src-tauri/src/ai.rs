@@ -1,4 +1,4 @@
-//! AI 对话：Claude 和 ChatGPT，用户选哪个就打开哪个，各用自己的账号。
+//! AI 对话：Claude、ChatGPT、豆包和 DeepSeek，用户选哪个就打开哪个，各用自己的账号。
 //!
 //! 平时嵌在面板里：在面板窗口里另放一个网页视图，数据文件夹和 GlassDesk 自己的界面分开，也不经过 Tauri，
 //! 所以网页没有任何能调用 GlassDesk 的办法。打开 AI 页之前不会创建它，也就不联网。
@@ -26,7 +26,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 use webview2_com::{
     take_pwstr, ContentLoadingEventHandler, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
-    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler,
+    Microsoft::Web::WebView2::Win32::*, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, TrySuspendCompletedHandler,
 };
 use windows::{
     core::{w, Interface, BOOL, HSTRING, PCWSTR, PWSTR},
@@ -48,7 +48,7 @@ struct Slot {
     window: AtomicIsize,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { waiting: AtomicBool::new(false), pid: AtomicU32::new(0), window: AtomicIsize::new(0) } }; 3];
+static SLOTS: [Slot; Ai::ALL.len()] = [const { Slot { waiting: AtomicBool::new(false), pid: AtomicU32::new(0), window: AtomicIsize::new(0) } }; Ai::ALL.len()];
 
 fn slot(ai: Ai) -> &'static Slot {
     &SLOTS[ai as usize]
@@ -247,6 +247,8 @@ struct View {
     web: Option<ICoreWebView2Controller>,
     /// 页面开始出现了；在这之前不显示，免得白一下
     ready: bool,
+    /// 藏起来的次数，用来认出一直没再打开过的
+    hidden: u32,
 }
 
 impl View {
@@ -320,12 +322,36 @@ fn arrange() {
                     let _ = ShowWindow(host, SW_HIDE);
                     if let Some(web) = web {
                         let _ = web.SetIsVisible(false);
+                        rest_later(ai);
                     }
                 }
                 None => {}
             }
         }
     }
+}
+
+/// 藏起来这么久没再看的网页先歇着，不占处理器，内存也还给系统。回答很少会写这么久
+const REST_AFTER: Duration = Duration::from_secs(300);
+
+/// 再打开时接着原来的地方，不用重新载入。
+fn rest_later(ai: Ai) {
+    let Some(turn) = view_of(ai, |v| {
+        v.hidden += 1;
+        v.hidden
+    }) else {
+        return;
+    };
+    thread::spawn(move || {
+        thread::sleep(REST_AFTER);
+        let Some(app) = APP.get() else { return };
+        let _ = app.run_on_main_thread(move || {
+            let web = view_of(ai, |v| (v.hidden == turn && !unsafe { IsWindowVisible(v.host) }.as_bool()).then(|| v.web.clone()).flatten()).flatten();
+            if let Some(core) = web.and_then(|w| unsafe { w.CoreWebView2() }.ok()).and_then(|w| w.cast::<ICoreWebView2_3>().ok()) {
+                let _ = unsafe { core.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())))) };
+            }
+        });
+    });
 }
 
 fn scaled(f: Frame, scale: f64) -> (RECT, i32) {
@@ -337,7 +363,7 @@ fn place(panel: HWND, ai: Ai, area: RECT, round: i32) {
     NOW.set(Some((ai, area, round)));
     if view_of(ai, |_| ()).is_none() {
         let Some(host) = make_host(panel) else { return tell(ai, "failed", "打不开网页") };
-        VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false }));
+        VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0 }));
         unsafe { start_web(ai, host) };
     }
     arrange();
@@ -585,7 +611,7 @@ mod tests {
             let panel = CreateWindowExW(Default::default(), w!("GdTestPanel"), w!(""), WS_POPUP | WS_VISIBLE, 300, 100, 600, 800, None, None, None, None).unwrap();
             let add = |ai| {
                 let host = make_host(panel).unwrap();
-                VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false }));
+                VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0 }));
                 host
             };
             let (claude, gpt) = (add(Ai::Claude), add(Ai::ChatGpt));

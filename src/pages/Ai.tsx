@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AIS, chosen, inEdge, type AiId } from '../ai'
+import { AIS, chosen, inEdge, SIGN_IN, type AiId } from '../ai'
 import { backend, type AppState } from '../backend'
 import { Reload } from '../icons'
 
@@ -116,10 +116,10 @@ function Chat({ ai, still, place, edges }: { ai: AiId; still: boolean; place: st
       {google && (
         <div className="ai-google" role="alert">
           <p>
-            Google 和 Apple 不允许在别的程序里登录。在下面的邮箱框里填同一个邮箱就能登录{ai === 'claude' && '：用浏览器打开邮件里的链接，显示验证码的话填回这里'}。
+            Google 和 Apple 不允许在别的程序里登录。{SIGN_IN[ai]}
           </p>
           <div className="flex gap-2">
-            <button className="chip" onClick={() => setGoogle(false)}>知道了，用邮箱</button>
+            <button className="chip" onClick={() => setGoogle(false)}>知道了</button>
             <button className="chip" onClick={() => void backend.set('ai_edge', [...edges.split(',').filter((x) => x && x !== ai), ai].join(',')).then(() => backend.aiWindow()).catch((e) => setFailed(String(e)))}>改用 Edge 小窗口登录</button>
           </div>
         </div>

@@ -9,6 +9,8 @@ it('puts only what the user moved in an Edge window', () => {
 
 it('asks again when the saved choice no longer exists', () => {
   expect(chosen({ ai: 'chatgpt' })).toBe('chatgpt')
+  expect(chosen({ ai: 'doubao' })).toBe('doubao')
+  expect(chosen({ ai: 'deepseek' })).toBe('deepseek')
   expect(chosen({ ai: 'removed' })).toBeUndefined()
   expect(chosen({})).toBeUndefined()
 })

@@ -106,7 +106,7 @@ function AiSetup({ state, onAi }: { state: AppState; onAi: () => void }) {
   return (
     <Group
       title="AI 对话"
-      note="登录一次就行，之后点上面的 AI 按钮直接打开对话。两个的登录分开保存，换来换去不用重新登录。打开它之前不联网，网页看不到 GlassDesk 里的课程和文件。"
+      note="登录一次就行，之后点上面的 AI 按钮直接打开对话。每个的登录分开保存，换来换去不用重新登录。打开它之前不联网，网页看不到 GlassDesk 里的课程和文件。"
     >
       <Choice label="用哪个" value={ai} options={AIS} onChange={(v) => (setError(''), void backend.set('ai', v))} />
       <label className="row">
