@@ -61,7 +61,7 @@ export function Welcome({ state, onDone }: { state: AppState; onDone: () => void
             <button className="row how" onClick={() => start(AUTO)}>
               <span>
                 <b>帮我建好文件夹</b>
-                <i>填个名字，在「文档」里一次建好，之后把文件放进去就行。第一次用选这个</i>
+                <i>填上名字和学校，在「文档」里一次建好，再把文件放进去就行。不知道选哪个就选这个</i>
               </span>
               <Chevron />
             </button>
