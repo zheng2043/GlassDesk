@@ -108,7 +108,9 @@ export function useFileDrop<T>(options: Options<T>): FileDrop<T> {
     () =>
       backend.onFileDrag((e) => {
         if (e.type === 'leave' || outgoing) return setHover(null)
-        const target = now.current.target(document.elementFromPoint(e.x, e.y))
+        const el = document.elementFromPoint(e.x, e.y)
+        // 页面收起时，或者拖到旁边的 AI 上，都不是给这一页的
+        const target = !el?.closest('main') || !document.querySelector('.page:not([hidden])') ? null : now.current.target(el)
         if (e.type === 'over') {
           void backend.copyKeyDown().then((down) => (copy.current = down))
           return setHover(target === null ? null : { target, copy: copy.current })

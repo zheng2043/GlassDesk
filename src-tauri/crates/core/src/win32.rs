@@ -80,6 +80,19 @@ pub fn place(h: isize, r: Rect, show: bool) {
     }
 }
 
+/// 只留下窗口的这一块，别处既不显示也点不到；没有就是整个窗口。坐标从窗口左上角算起。
+pub fn keep_only(h: isize, area: Option<Rect>) {
+    unsafe {
+        let region = area.map(|r| CreateRectRgn(r.x, r.y, r.right(), r.bottom()));
+        // 成功以后这块区域归 Windows 管
+        if SetWindowRgn(hwnd(h), region, true) == 0 {
+            region.into_iter().for_each(|r| {
+                let _ = DeleteObject(r.into());
+            });
+        }
+    }
+}
+
 pub fn hide(h: isize) {
     let flags = SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
     unsafe {
@@ -344,6 +357,20 @@ mod tests {
         assert!(is_desktop(window(w!("WorkerW"), WS_POPUP)));
         hide(h);
         assert!(!is_visible(h));
+    }
+
+    #[test]
+    fn clicks_go_through_where_the_window_is_cut_away() {
+        let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+        let h = window(w!("gd_cut"), WS_POPUP);
+        place(h, Rect { x: 900, y: 500, w: 300, h: 200 }, true);
+        let at = |x, y| unsafe { WindowFromPoint(POINT { x, y }) == hwnd(h) };
+        assert!(at(910, 510) && at(1190, 690));
+        keep_only(h, Some(Rect { x: 200, y: 0, w: 100, h: 200 }));
+        assert!(!at(910, 510) && at(1190, 690), "切掉的地方点到的是后面");
+        keep_only(h, None);
+        assert!(at(910, 510) && at(1190, 690));
+        unsafe { DestroyWindow(hwnd(h)).unwrap() };
     }
 
     #[test]

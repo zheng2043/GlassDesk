@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { glassStyle, prefersDark } from './glass'
 
 const over = (darkest: number, brightest: number, dark: boolean, clarity = 0.8) =>
-  glassStyle({ image: 'x', darkest, brightest }, dark, clarity)
+  glassStyle({ image: 'x', darkest, brightest, wide: null, beside: null }, dark, clarity)
 /** WCAG 对比度，都是灰度 */
 const lum = (v: number) => ((v / 255 + 0.055) / 1.055) ** 2.4
 const contrast = (a: number, b: number) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
@@ -28,7 +28,7 @@ it('falls back to a solid colour without a backdrop', () => {
 })
 
 it('picks the glass that changes the desktop least', () => {
-  const pick = (darkest: number, brightest: number) => prefersDark({ image: 'x', darkest, brightest })
+  const pick = (darkest: number, brightest: number) => prefersDark({ darkest, brightest })
   expect(pick(0, 60)).toBe(true)
   expect(pick(5, 190)).toBe(true)
   expect(pick(190, 255)).toBe(false)

@@ -7,7 +7,7 @@ use glassdesk_core::{
     autohide::{AutoHide, Input, OpenedBy},
     db::Exam,
     drag_out::{drag_out, Kind},
-    geometry::{self, Edge, Monitor, Rect, PANEL_MARGIN},
+    geometry::{self, Edge, Layout, Monitor, Rect, Shape, PANEL_MARGIN},
     remind,
     win32::{self, Fullscreen},
 };
@@ -33,16 +33,54 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(20);
 const DESKTOP_SECONDS: u32 = 2;
 /// 气泡自己会关；网页万一没响应，最迟这时也收走，不留一块点不动的透明区域
 const BUBBLE_MAX: Duration = Duration::from_secs(60);
+/// 背景这么久以内取的，AI 弹出来时不用重新取
+const FRESH: Duration = Duration::from_secs(3);
 /// 截图每隔几个像素取一个点；后面还要模糊，不需要更细
 const SAMPLE: i32 = 6;
 
-#[derive(Clone, Serialize)]
-pub struct Backdrop {
-    /// 面板窗口背后的桌面，已经缩得很小
-    image: String,
-    /// 最亮的一片有多亮，0 到 255。文字颜色靠它保证看得清
+/// 最亮和最暗的一片有多亮，0 到 255。文字颜色靠它保证看得清
+#[derive(Clone, Copy, Serialize)]
+pub struct Light {
     brightest: u8,
     darkest: u8,
+}
+
+#[derive(Clone, Serialize)]
+pub struct Backdrop {
+    /// 窗口背后的桌面，已经缩得很小
+    image: String,
+    /// 面板平时那一块
+    #[serde(flatten)]
+    light: Light,
+    /// AI 在导航下面时，面板变大后的那一块
+    wide: Option<Light>,
+    /// 旁边那块 AI
+    beside: Option<Light>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Block {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+/// 窗口里每一块在哪里，单位是 CSS 像素
+#[derive(Clone, Serialize)]
+pub struct Blocks {
+    window: Block,
+    narrow: Block,
+    wide: Block,
+    beside: Option<Block>,
+}
+
+impl Blocks {
+    fn new(l: &Layout, scale: f64) -> Blocks {
+        let css = |r: Rect| Block { x: f64::from(r.x) / scale, y: f64::from(r.y) / scale, w: f64::from(r.w) / scale, h: f64::from(r.h) / scale };
+        let part = |r: Rect| css(l.inside(r));
+        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part) }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -50,6 +88,7 @@ pub struct Opened {
     section: Option<String>,
     /// 为空时用纯色背景
     backdrop: Option<Backdrop>,
+    blocks: Blocks,
 }
 
 #[derive(Clone, Serialize)]
@@ -69,6 +108,8 @@ struct Inner {
     suspended: bool,
     /// 面板上次取背景时排在最前面的窗口，换了就要重新取
     behind: isize,
+    /// 那时是什么时候
+    taken: Option<Instant>,
     /// 连续看到桌面多少秒了
     desktop: u32,
     /// 正在显示的气泡，以及它是什么时候开始准备的
@@ -76,8 +117,8 @@ struct Inner {
     last_bubble: Option<chrono::NaiveDateTime>,
     /// 网页可能比第一次展开加载得慢，留一份给它来取
     opened: Option<Opened>,
-    /// 正停在 AI 页，面板放大
-    wide: bool,
+    /// AI 在哪里。收起时也记着，下次展开直接是这个样子
+    shape: Shape,
 }
 
 pub struct Dock {
@@ -140,11 +181,12 @@ impl Dock {
                 closed_at: None,
                 suspended: false,
                 behind: 0,
+                taken: None,
                 desktop: 0,
                 bubble: None,
                 last_bubble: None,
                 opened: None,
-                wide: false,
+                shape: Shape::Off,
             }),
             wake: Condvar::new(),
             motion: AtomicU64::new(0),
@@ -182,14 +224,24 @@ impl Dock {
             return None;
         }
         let (w, h) = ((area.w / SAMPLE).max(1), (area.h / SAMPLE).max(1));
-        win32::capture(area, w, h).map(|px| backdrop_image(&px, w, h))
+        win32::capture(area, w, h).map(|px| Backdrop { light: light(&px, w, h, Rect { x: 0, y: 0, w, h }), image: bmp(&px, w, h), wide: None, beside: None })
     }
 
-    /// 面板用的背景，顺便记下它是对着哪个窗口取的。
-    fn backdrop(&self, area: Rect) -> Option<Backdrop> {
-        let backdrop = self.glass(area);
-        self.lock().behind = win32::foreground();
-        backdrop
+    /// 面板用的背景，三块地方各看各的亮度。顺便记下它是对着哪个窗口取的。
+    fn backdrop(&self, l: &Layout) -> Option<Backdrop> {
+        let image = (self.setting("glass").as_deref() != Some("solid")).then(|| {
+            let (w, h) = ((l.window.w / SAMPLE).max(1), (l.window.h / SAMPLE).max(1));
+            let px = win32::capture(l.window, w, h)?;
+            let part = |r: Rect| {
+                let r = l.inside(r);
+                light(&px, w, h, Rect { x: r.x / SAMPLE, y: r.y / SAMPLE, w: r.w / SAMPLE, h: r.h / SAMPLE })
+            };
+            Some(Backdrop { light: part(l.narrow), wide: Some(part(l.wide)), beside: l.beside.map(part), image: bmp(&px, w, h) })
+        });
+        let mut s = self.lock();
+        s.behind = win32::foreground();
+        s.taken = Some(Instant::now());
+        image.flatten()
     }
 
     pub fn open(self: &Arc<Self>, by: OpenedBy, section: Option<&str>) {
@@ -207,7 +259,7 @@ impl Dock {
                 s.auto = AutoHide::new(by);
             }
             s.open = true;
-            s.zone = geometry::keep_open_zone(&monitor, edge, pos, s.wide);
+            s.zone = geometry::keep_open_zone(&monitor, edge, pos, s.shape);
             s.suspended = false;
             was
         };
@@ -220,10 +272,12 @@ impl Dock {
             win32::hide(self.pill_hwnd);
             win32::hide(self.panel_hwnd);
             win32::next_frame();
-            let area = geometry::panel_window(&monitor, edge, pos, self.lock().wide);
-            let backdrop = self.backdrop(area);
-            win32::place(self.panel_hwnd, area, true);
-            let opened = Opened { section: section.map(Into::into), backdrop };
+            let l = geometry::layout(&monitor, edge, pos);
+            let backdrop = self.backdrop(&l);
+            let shape = self.lock().shape;
+            win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, monitor.scale)));
+            win32::place(self.panel_hwnd, l.window, true);
+            let opened = Opened { section: section.map(Into::into), backdrop, blocks: Blocks::new(&l, monitor.scale) };
             self.lock().opened = Some(opened.clone());
             let _ = self.panel.emit_to("panel", "panel-opened", opened);
         }
@@ -286,12 +340,28 @@ impl Dock {
         self.hold.store(on, SeqCst);
     }
 
-    /// 收起时也记着，下次展开直接是这个大小。
-    pub fn set_wide(self: &Arc<Self>, on: bool) {
-        let changed = std::mem::replace(&mut self.lock().wide, on) != on;
-        if changed && self.is_open() {
-            self.relayout();
+    /// AI 弹出、收回或换地方。动的时候整个窗口都能画，停稳后只留用到的那一块，别处点得到后面。
+    pub fn set_shape(self: &Arc<Self>, shape: Shape, moving: bool) {
+        let Some((m, edge, pos)) = self.place() else { return };
+        let stale = {
+            let mut s = self.lock();
+            s.shape = shape;
+            s.zone = geometry::keep_open_zone(&m, edge, pos, shape);
+            if !s.open {
+                return;
+            }
+            s.taken.is_none_or(|t| t.elapsed() > FRESH)
+        };
+        if moving {
+            // 嵌在里面的网页不会跟着动，先藏起来，停稳了网页会再叫它出来
+            crate::ai::hide(&self.app);
+            // 旁边那一块可能很久没更新过了
+            if stale {
+                self.refresh_backdrop();
+            }
         }
+        let area = (!moving).then(|| geometry::layout(&m, edge, pos).shape_area(shape, m.scale));
+        win32::keep_only(self.panel_hwnd, area);
     }
 
     /// 从面板里打开了别的程序：让开，除非用户把面板固定住了。
@@ -370,11 +440,15 @@ impl Dock {
         let open = {
             let mut s = self.lock();
             s.pill = None;
-            s.zone = geometry::keep_open_zone(&m, edge, pos, s.wide);
-            s.open.then_some(s.wide)
+            s.zone = geometry::keep_open_zone(&m, edge, pos, s.shape);
+            s.open.then_some(s.shape)
         };
-        if let Some(wide) = open {
-            win32::place(self.panel_hwnd, geometry::panel_window(&m, edge, pos, wide), true);
+        if let Some(shape) = open {
+            let l = geometry::layout(&m, edge, pos);
+            win32::keep_only(self.panel_hwnd, None);
+            win32::place(self.panel_hwnd, l.window, true);
+            win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, m.scale)));
+            let _ = self.panel.emit_to("panel", "panel-blocks", Blocks::new(&l, m.scale));
             self.refresh_backdrop();
         } else {
             self.show_pill();
@@ -388,8 +462,7 @@ impl Dock {
             return;
         }
         win32::next_frame();
-        let wide = self.lock().wide;
-        let backdrop = self.backdrop(geometry::panel_window(&m, edge, pos, wide));
+        let backdrop = self.backdrop(&geometry::layout(&m, edge, pos));
         win32::hide_from_capture(self.panel_hwnd, false);
         let _ = self.panel.emit_to("panel", "panel-backdrop", backdrop);
     }
@@ -559,8 +632,8 @@ impl Dock {
     }
 }
 
-/// 截图转成能直接放进 CSS 的 BMP，并找出最亮和最暗的一片。
-fn backdrop_image(px: &[u8], w: i32, h: i32) -> Backdrop {
+/// 截图转成能直接放进 CSS 的 BMP。
+fn bmp(px: &[u8], w: i32, h: i32) -> String {
     let mut bmp = Vec::with_capacity(54 + px.len());
     bmp.extend(b"BM");
     bmp.extend((54 + px.len() as u32).to_le_bytes());
@@ -573,15 +646,20 @@ fn backdrop_image(px: &[u8], w: i32, h: i32) -> Backdrop {
     bmp.extend(24u16.to_le_bytes());
     bmp.extend([0; 24]);
     bmp.extend(px);
+    use base64::Engine;
+    format!("data:image/bmp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bmp))
+}
 
-    // 按模糊后的尺度看亮度：每 10×10 个点取平均
+/// `part` 这一块里最亮和最暗的一片。按模糊后的尺度看：每 10×10 个点取平均。
+fn light(px: &[u8], w: i32, h: i32, part: Rect) -> Light {
     let stride = win32::stride(w);
+    let (right, bottom) = (part.right().min(w), part.bottom().min(h));
     let (mut brightest, mut darkest) = (0u8, 255u8);
-    for y in (0..h).step_by(10) {
-        for x in (0..w).step_by(10) {
+    for y in (part.y.max(0)..bottom).step_by(10) {
+        for x in (part.x.max(0)..right).step_by(10) {
             let (mut sum, mut n) = (0u32, 0u32);
-            for yy in y..(y + 10).min(h) {
-                for xx in x..(x + 10).min(w) {
+            for yy in y..(y + 10).min(bottom) {
+                for xx in x..(x + 10).min(right) {
                     let i = (yy * stride + xx * 3) as usize;
                     sum += (px[i] as u32 * 7 + px[i + 1] as u32 * 72 + px[i + 2] as u32 * 21) / 100;
                     n += 1;
@@ -592,7 +670,29 @@ fn backdrop_image(px: &[u8], w: i32, h: i32) -> Backdrop {
             darkest = darkest.min(v);
         }
     }
-    use base64::Engine;
-    let image = format!("data:image/bmp;base64,{}", base64::engine::general_purpose::STANDARD.encode(bmp));
-    Backdrop { image, brightest, darkest }
+    Light { brightest, darkest }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 旁边有一个很亮的窗口，不会让面板自己跟着变暗
+    #[test]
+    fn each_part_minds_its_own_background() {
+        let (w, h) = (40, 20);
+        let mut px = vec![30u8; (win32::stride(w) * h) as usize];
+        for y in 0..h {
+            for x in 0..20 {
+                let i = (y * win32::stride(w) + x * 3) as usize;
+                px[i..i + 3].fill(240);
+            }
+        }
+        let left = light(&px, w, h, Rect { x: 0, y: 0, w: 20, h });
+        let right = light(&px, w, h, Rect { x: 20, y: 0, w: 60, h });
+        assert_eq!((left.brightest, left.darkest), (240, 240));
+        assert_eq!((right.brightest, right.darkest), (30, 30));
+        let all = light(&px, w, h, Rect { x: 0, y: 0, w, h });
+        assert_eq!((all.brightest, all.darkest), (240, 30));
+    }
 }

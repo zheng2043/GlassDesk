@@ -1,5 +1,5 @@
 import { datesOf } from './dates'
-import type { Plan, Sem, SchoolYear, AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, FileDrag, Opened } from '../backend'
+import type { Plan, Sem, SchoolYear, AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, Block, Blocks, FileDrag, Opened } from '../backend'
 
 export function mock(): Backend {
   const q = new URLSearchParams(location.search)
@@ -139,9 +139,20 @@ export function mock(): Backend {
   const sections = new Set<(s: string | null) => void>()
   Object.assign(window, { section: (s: string) => sections.forEach((f) => f(s)) })
   const opened = new Set<(e: Opened) => void>()
+  const placed = new Set<(e: Blocks) => void>()
   const change = () => listeners.forEach((f) => f())
   const log = (...a: unknown[]) => ((window as unknown as { calls: unknown[] }).calls ??= []).push(a)
   document.documentElement.classList.add('preview')
+  /** 和后台的 layout 一致；`&real` 时面板的高度也和真的一样，平时铺满，好看清整页 */
+  const blocks = (): Blocks => {
+    const [vw, vh, left] = [innerWidth, innerHeight, state.settings.edge === 'left']
+    const tall = (max: number) => (q.has('real') ? Math.min(max, vh - 40) : vh - 40)
+    const fit = (w: number, h: number): Block => ({ x: left ? 20 : vw - 20 - w, y: (vh - h) / 2, w, h })
+    const narrow = fit(Math.min(408, vw - 40), tall(720))
+    const room = Math.min(600, vw - 40 - narrow.w - 14)
+    const beside = room < 380 ? null : { ...narrow, x: left ? narrow.x + narrow.w + 14 : narrow.x - 14 - room, w: room }
+    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide: fit(Math.min(580, vw - 40), tall(940)), beside }
+  }
   const backdrop = (): Backdrop | null => {
     if (q.get('glass') === 'solid' || state.settings.glass === 'solid') return null
     const c = document.createElement('canvas')
@@ -157,10 +168,18 @@ export function mock(): Backend {
     t.drawImage(c, 0, 0, s.width, s.height)
     const px = t.getImageData(0, 0, s.width, s.height).data
     const lum = Array.from({ length: px.length / 4 }, (_, i) => (px[i * 4] * 21 + px[i * 4 + 1] * 72 + px[i * 4 + 2] * 7) / 100)
-    return { image: c.toDataURL(), brightest: Math.max(...lum), darkest: Math.min(...lum) }
+    const light = (b: Block) => {
+      const part = lum.filter((_, i) => {
+        const [x, y] = [((i % s.width) + 0.5) * 60, (Math.floor(i / s.width) + 0.5) * 60]
+        return x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h
+      })
+      return { brightest: Math.max(...part), darkest: Math.min(...part) }
+    }
+    const { narrow, wide, beside } = blocks()
+    return { image: c.toDataURL(), ...light(narrow), wide: light(wide), beside: beside && light(beside) }
   }
   paintWall(q.get('wall') ?? 'ink')
-  const show = () => ({ section: q.get('page'), backdrop: backdrop() })
+  const show = () => ({ section: q.get('page'), backdrop: backdrop(), blocks: blocks() })
   Object.assign(window, { openPanel: () => opened.forEach((f) => f(show())), closePanel: () => closed.forEach((f) => f()) })
   return {
     view: (q.get('view') as Backend['view']) ?? 'panel',
@@ -168,6 +187,7 @@ export function mock(): Backend {
     set: async (k, v) => {
       log('set', k, v)
       state.settings[k] = v
+      if (k === 'edge') placed.forEach((f) => f(blocks()))
       change()
     },
     semDates: async (p) => datesOf(p),
@@ -459,7 +479,7 @@ export function mock(): Backend {
       log('aiWindow')
       if (q.has('noedge')) throw '这台电脑上没有找到 Microsoft Edge，ChatGPT 的小窗口要靠它打开'
     },
-    wide: (on) => log('wide', on),
+    shape: async (shape, moving) => void log('shape', shape, moving),
     onAi: (f) => (ais.add(f), () => ais.delete(f)),
     copyKeyDown: async () => copyKey,
     opened: async () => show(),
@@ -483,6 +503,7 @@ export function mock(): Backend {
     onOpened: (f) => (opened.add(f), () => opened.delete(f)),
     onSection: (f) => (sections.add(f), () => sections.delete(f)),
     onBackdrop: () => () => {},
+    onBlocks: (f) => (placed.add(f), () => placed.delete(f)),
     onClosed: (f) => (closed.add(f), () => closed.delete(f)),
     onFileDrag: (f) => (drags.add(f), () => drags.delete(f)),
   }

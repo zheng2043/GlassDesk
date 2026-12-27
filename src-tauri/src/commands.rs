@@ -10,6 +10,7 @@ use glassdesk_core::{
     autohide::OpenedBy,
     db::{Assignment, Exam, Memo},
     files::{self, Dropped, Entry},
+    geometry::Shape,
     homework::{Area, Contents},
     names::{role_of, Role},
     notes::{Note, Saved},
@@ -250,10 +251,10 @@ pub fn panel_hold(dock: State<Arc<Dock>>, on: bool) {
     dock.set_hold(on);
 }
 
-/// AI 页要宽一些、高一些。
+/// AI 在旁边、在导航下面，还是没开。`moving` 是气泡正要开始动，停稳后再叫一次。
 #[tauri::command(async)]
-pub fn panel_wide(dock: State<'_, Arc<Dock>>, on: bool) {
-    dock.set_wide(on);
+pub fn panel_shape(dock: State<'_, Arc<Dock>>, shape: Shape, moving: bool) {
+    dock.set_shape(shape, moving);
 }
 
 #[tauri::command]

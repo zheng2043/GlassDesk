@@ -195,7 +195,7 @@ pub fn run() {
             ai::ai_show,
             ai::ai_hide,
             ai::ai_reload,
-            commands::panel_wide,
+            commands::panel_shape,
             apps::apps_list,
             apps::apps_installed,
             apps::app_icon,

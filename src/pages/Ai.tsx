@@ -3,18 +3,22 @@ import { AIS, chosen, inEdge, type AiId } from '../ai'
 import { backend, type AppState } from '../backend'
 import { Reload } from '../icons'
 
-/** 和面板滑出的动画一样长，停稳了再把网页放上去 */
-const SLIDE = 320
+/** 这次打开以来已经载入过的，再出现时不用说「正在打开」 */
+const loaded = new Set<AiId>()
 
-/** 面板里的 AI 对话。网页本身由后台放在 `.ai-frame` 那一块上面，这里只管留出位置和说明情况。 */
-export function Ai({ state, open, onSettings }: { state: AppState; open: boolean; onSettings: () => void }) {
+interface Props {
+  state: AppState
+  /** 停稳了，可以把网页放上去。滑动和变形的时候不行，它不会跟着动 */
+  still: boolean
+  /** 摆在哪里，换了就重新放 */
+  place: string
+  onSettings: () => void
+}
+
+/** AI 对话。网页本身由后台放在 `.ai-frame` 那一块上面，这里只管留出位置和说明情况。 */
+export function Ai({ state, still, place, onSettings }: Props) {
   const ai = chosen(state.settings)
   const inside = !!ai && !inEdge(state.settings, ai)
-  useEffect(() => {
-    if (!inside) return
-    backend.wide(true)
-    return () => backend.wide(false)
-  }, [inside])
   const choose = (id: AiId) => void backend.set('ai', id)
   if (!ai)
     return (
@@ -37,7 +41,7 @@ export function Ai({ state, open, onSettings }: { state: AppState; open: boolean
           ))}
         </div>
       </div>
-      {!inside ? <InEdge key={ai} ai={ai} onSettings={onSettings} /> : <Chat key={ai} ai={ai} open={open} edges={state.settings.ai_edge ?? ''} />}
+      {!inside ? <InEdge key={ai} ai={ai} onSettings={onSettings} /> : <Chat key={ai} ai={ai} still={still} place={place} edges={state.settings.ai_edge ?? ''} />}
     </div>
   )
 }
@@ -57,16 +61,17 @@ function InEdge({ ai, onSettings }: { ai: AiId; onSettings: () => void }) {
   )
 }
 
-function Chat({ ai, open, edges }: { ai: AiId; open: boolean; edges: string }) {
+function Chat({ ai, still, place, edges }: { ai: AiId; still: boolean; place: string; edges: string }) {
   const frame = useRef<HTMLDivElement>(null)
-  const settled = useRef(false)
-  const [ready, setReady] = useState(false)
+  const now = useRef(still)
+  now.current = still
+  const [ready, setReady] = useState(loaded.has(ai))
   const [failed, setFailed] = useState('')
   const [google, setGoogle] = useState(false)
 
   const show = useCallback(() => {
     const r = frame.current?.getBoundingClientRect()
-    if (!r || !settled.current || r.height < 80) return
+    if (!r || !now.current || r.height < 80) return
     const dark = document.documentElement.dataset.theme !== 'light'
     void backend.aiShow({ x: r.left, y: r.top, w: r.width, h: r.height, r: 16, dark }).catch((e) => setFailed(String(e)))
   }, [])
@@ -77,30 +82,26 @@ function Chat({ ai, open, edges }: { ai: AiId; open: boolean; edges: string }) {
         if (e.ai !== ai) return
         if (e.state === 'google') return setGoogle(true)
         setReady(e.state === 'ready')
+        if (e.state === 'ready') loaded.add(ai)
         setFailed(e.state === 'failed' ? e.message : '')
       }),
     [ai],
   )
-  // 面板还在滑的时候不放网页，它不会跟着滑
   useEffect(() => {
-    if (!open) return
-    const t = setTimeout(() => {
-      settled.current = true
-      show()
-    }, SLIDE)
+    if (!still) return
+    show()
     const watch = new ResizeObserver(show)
     watch.observe(frame.current!)
     addEventListener('resize', show)
     return () => {
-      clearTimeout(t)
-      settled.current = false
       watch.disconnect()
       removeEventListener('resize', show)
       backend.aiHide()
     }
-  }, [open, show])
+  }, [still, place, show])
 
   const reload = async () => {
+    loaded.delete(ai)
     setReady(false)
     setFailed('')
     setGoogle(false)

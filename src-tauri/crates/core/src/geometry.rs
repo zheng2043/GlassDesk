@@ -57,9 +57,15 @@ impl Monitor {
 
 const PANEL_W: f64 = 408.0;
 const PANEL_MAX_H: f64 = 720.0;
-/// 看 AI 对话时的大小
+/// AI 在导航下面时，面板的大小
 const WIDE_W: f64 = 580.0;
 const WIDE_MAX_H: f64 = 940.0;
+/// AI 在面板旁边时，它自己多宽；放不下最窄的，就只能放在导航下面
+const BESIDE_W: f64 = 600.0;
+const BESIDE_MIN_W: f64 = 380.0;
+const BESIDE_GAP: f64 = 14.0;
+/// 气泡展开时会先超出一点再弹回来，窗口在远离屏幕边的那一侧多留一些
+const SWELL: f64 = 28.0;
 /// 面板四周留给阴影的透明边。和面板到屏幕边缘的距离相等，窗口因此正好贴到屏幕边上，
 /// 滑入动画画在网页里也不会穿到隔壁屏幕。
 pub const PANEL_MARGIN: f64 = 20.0;
@@ -140,8 +146,21 @@ pub fn bubble_window(m: &Monitor, edge: Edge, pos: f64) -> Rect {
     Rect { x, y, w, h }
 }
 
+/// 面板现在是哪种样子
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    /// 只有面板
+    #[default]
+    Off,
+    /// AI 在旁边，和页面同时开着
+    Side,
+    /// 页面收起，AI 在导航下面
+    Below,
+}
+
 /// 面板展开后的位置，垂直方向尽量和挂件对齐，并保证整块都在工作区内。
-pub fn panel_rect(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
+fn panel_rect(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
     let gap = px(PANEL_GAP, m.scale);
     let (w, h) = if wide { (WIDE_W, WIDE_MAX_H) } else { (PANEL_W, PANEL_MAX_H) };
     let w = px(w, m.scale).min(m.work.w - 2 * gap);
@@ -157,11 +176,74 @@ pub fn panel_rect(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// 面板所在的窗口：面板加上一圈透明边。
-pub fn panel_window(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
-    let r = panel_rect(m, edge, pos, wide);
+/// 面板的窗口和里面每一块的位置，都是屏幕坐标。
+///
+/// 窗口从一开始就按最大的样子留好，AI 弹出和收回只在网页里画，窗口不用跟着变大变小，画面才不会跳。
+/// 用不到的地方由 `shape_area` 从窗口上去掉，鼠标能点到后面。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub window: Rect,
+    pub narrow: Rect,
+    pub wide: Rect,
+    /// 旁边那块 AI；屏幕太窄放不下时没有
+    pub beside: Option<Rect>,
+}
+
+pub fn layout(m: &Monitor, edge: Edge, pos: f64) -> Layout {
+    let (narrow, wide) = (panel_rect(m, edge, pos, false), panel_rect(m, edge, pos, true));
+    let (gap, between) = (px(PANEL_GAP, m.scale), px(BESIDE_GAP, m.scale));
+    let room = match edge {
+        Edge::Left => m.work.right() - gap - narrow.right() - between,
+        Edge::Right => narrow.x - between - m.work.x - gap,
+    };
+    let w = px(BESIDE_W, m.scale).min(room);
+    let beside = (w >= px(BESIDE_MIN_W, m.scale)).then(|| {
+        let x = match edge {
+            Edge::Left => narrow.right() + between,
+            Edge::Right => narrow.x - between - w,
+        };
+        Rect { x, w, ..narrow }
+    });
     let pad = px(PANEL_MARGIN, m.scale);
-    Rect { x: r.x - pad, y: r.y - pad, w: r.w + 2 * pad, h: r.h + 2 * pad }
+    let mut all = grow(beside.map_or(wide, |b| join(b, wide)), pad);
+    if beside.is_some() {
+        let more = px(SWELL, m.scale);
+        let (left, right) = match edge {
+            Edge::Left => (all.x, (all.right() + more).min(m.work.right())),
+            Edge::Right => ((all.x - more).max(m.work.x), all.right()),
+        };
+        all = Rect { x: left, w: right - left, ..all };
+    }
+    Layout { window: all, narrow, wide, beside }
+}
+
+fn join(a: Rect, b: Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
+}
+
+fn grow(r: Rect, by: i32) -> Rect {
+    Rect { x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by }
+}
+
+impl Layout {
+    fn body(&self, shape: Shape) -> Rect {
+        match (shape, self.beside) {
+            (Shape::Off, _) => self.narrow,
+            (Shape::Side, Some(b)) => join(self.narrow, b),
+            _ => self.wide,
+        }
+    }
+
+    /// 这种样子停稳以后用到的那一块，包括阴影，坐标从窗口左上角算起。
+    pub fn shape_area(&self, shape: Shape, scale: f64) -> Rect {
+        self.inside(grow(self.body(shape), px(PANEL_MARGIN, scale)))
+    }
+
+    /// 换算成从窗口左上角算起。
+    pub fn inside(&self, r: Rect) -> Rect {
+        Rect { x: r.x - self.window.x, y: r.y - self.window.y, ..r }
+    }
 }
 
 /// `pos` 是 0（最上）到 1（最下）。
@@ -177,9 +259,9 @@ pub fn pill_rect(m: &Monitor, edge: Edge, pos: f64) -> Rect {
     Rect { x, y, w, h }
 }
 
-/// 鼠标在这个范围内就算还在面板上：面板四周留一点余量，并一直延伸到屏幕边缘。
-pub fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
-    let r = panel_rect(m, edge, pos, wide);
+/// 鼠标在这个范围内就算还在面板上：面板和旁边的 AI 四周留一点余量，并一直延伸到屏幕边缘。
+pub fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
+    let r = layout(m, edge, pos).body(shape);
     let pad = px(10.0, m.scale);
     let (left, right) = match edge {
         Edge::Left => (m.full.x, r.right() + pad),
@@ -219,9 +301,20 @@ mod tests {
             let m = mon(0, 0, w, h, s, true);
             for edge in [Edge::Left, Edge::Right] {
                 for pos in [-1.0, 0.0, 0.35, 0.5, 1.0, 2.0] {
-                    assert!(inside(m.work, panel_window(&m, edge, pos, false)), "{w}x{h}@{s} {edge:?} {pos}");
-                    let (small, wide) = (panel_window(&m, edge, pos, false), panel_window(&m, edge, pos, true));
-                    assert!(inside(m.work, wide) && wide.w >= small.w && wide.h >= small.h, "{w}x{h}@{s} {edge:?} {pos}");
+                    let l = layout(&m, edge, pos);
+                    let why = format!("{w}x{h}@{s} {edge:?} {pos}");
+                    assert!(inside(m.work, l.window), "{why}");
+                    assert!(inside(l.window, grow(l.narrow, px(20.0, s))) && inside(l.window, grow(l.wide, px(20.0, s))), "{why}");
+                    assert!(l.wide.w >= l.narrow.w && l.wide.h >= l.narrow.h, "{why}");
+                    // 这些屏幕都放得下旁边的 AI，和面板一样高，中间隔一条缝
+                    let b = l.beside.expect(&why);
+                    assert!(inside(l.window, grow(b, px(20.0, s))) && b.w >= px(380.0, s) && (b.y, b.h) == (l.narrow.y, l.narrow.h), "{why}");
+                    let gap = if edge == Edge::Right { l.narrow.x - b.right() } else { b.x - l.narrow.right() };
+                    assert_eq!(gap, px(14.0, s), "{why}");
+                    for shape in [Shape::Off, Shape::Side, Shape::Below] {
+                        let a = l.shape_area(shape, s);
+                        assert!(inside(Rect { x: 0, y: 0, ..l.window }, a), "{why} {shape:?}");
+                    }
                     assert!(inside(m.work, pill_rect(&m, edge, pos)));
                 }
             }
@@ -231,8 +324,26 @@ mod tests {
     #[test]
     fn panel_window_touches_the_docked_edge() {
         let m = mon(0, 0, 1920, 1080, 1.25, true);
-        assert_eq!(panel_window(&m, Edge::Right, 0.5, true).right(), 1920);
-        assert_eq!(panel_window(&m, Edge::Left, 0.5, false).x, 0);
+        assert_eq!(layout(&m, Edge::Right, 0.5).window.right(), 1920);
+        assert_eq!(layout(&m, Edge::Left, 0.5).window.x, 0);
+        // 三种样子都贴着同一条边
+        for shape in [Shape::Off, Shape::Side, Shape::Below] {
+            let l = layout(&m, Edge::Right, 0.5);
+            assert_eq!(l.shape_area(shape, 1.25).right(), l.window.w);
+            assert_eq!(layout(&m, Edge::Left, 0.5).shape_area(shape, 1.25).x, 0);
+        }
+    }
+
+    #[test]
+    fn no_room_beside_on_a_narrow_screen() {
+        // 竖着放的小屏幕
+        let m = mon(0, 0, 800, 1280, 1.0, true);
+        let l = layout(&m, Edge::Right, 0.4);
+        assert_eq!(l.beside, None);
+        assert_eq!(l.shape_area(Shape::Side, 1.0), l.shape_area(Shape::Below, 1.0), "只能放在导航下面");
+        assert_eq!(l.window, grow(l.wide, 20));
+        // 窄一点的 AI 也行
+        assert_eq!(layout(&mon(0, 0, 900, 1280, 1.0, true), Edge::Right, 0.4).beside.unwrap().w, 438);
     }
 
     #[test]
@@ -299,9 +410,12 @@ mod tests {
     #[test]
     fn keep_open_zone_reaches_the_screen_edge() {
         let m = mon(0, 0, 1920, 1080, 1.0, true);
-        let z = keep_open_zone(&m, Edge::Right, 0.5, false);
+        let z = keep_open_zone(&m, Edge::Right, 0.5, Shape::Off);
         let p = pill_rect(&m, Edge::Right, 0.5);
         assert!(z.contains(1919, p.y + 10));
         assert!(!z.contains(1000, p.y + 10));
+        // AI 在旁边时，鼠标在它上面也不收起
+        assert!(keep_open_zone(&m, Edge::Right, 0.5, Shape::Side).contains(1000, p.y + 10));
+        assert!(!keep_open_zone(&m, Edge::Right, 0.5, Shape::Below).contains(1000, p.y + 10));
     }
 }

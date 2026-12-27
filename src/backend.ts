@@ -4,6 +4,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { useEffect, useState } from 'react'
+import type { Shape } from './goo'
 import { phaseOf } from './week'
 
 export interface Break {
@@ -180,14 +181,36 @@ export interface AppState {
   autostart: boolean
   version: string
 }
-export interface Backdrop {
-  image: string
+/** 一片背景里最亮和最暗的地方 */
+export interface Light {
   brightest: number
   darkest: number
+}
+export interface Backdrop extends Light {
+  image: string
+  /** AI 在导航下面时面板那一块，和旁边那块 AI。考试气泡没有这两个 */
+  wide: Light | null
+  beside: Light | null
+}
+export interface Block {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+/** 面板的窗口按最大的样子留好了，这里是每一块在窗口里的位置，单位是 CSS 像素 */
+export interface Blocks {
+  window: Block
+  narrow: Block
+  /** AI 在导航下面时的面板 */
+  wide: Block
+  /** 旁边的 AI；屏幕太窄放不下时为空 */
+  beside: Block | null
 }
 export interface Opened {
   section: string | null
   backdrop: Backdrop | null
+  blocks: Blocks
 }
 export interface Bubble {
   exam: Exam
@@ -376,8 +399,8 @@ export interface Backend {
   aiReload(): Promise<void>
   /** 用 Edge 小窗口打开选中的 AI */
   aiWindow(): Promise<void>
-  /** AI 页要宽一些、高一些 */
-  wide(on: boolean): void
+  /** AI 在哪里。moving 是正要开始动，这时整个窗口都能画；停稳后再叫一次，只留用到的那一块 */
+  shape(shape: Shape, moving: boolean): Promise<void>
   copyKeyDown(): Promise<boolean>
   opened(): Promise<Opened | null>
   openPanel(focus: boolean): void
@@ -392,6 +415,8 @@ export interface Backend {
   onOpened(f: (e: Opened) => void): () => void
   onSection(f: (section: string | null) => void): () => void
   onBackdrop(f: (b: Backdrop | null) => void): () => void
+  /** 停靠的位置变了 */
+  onBlocks(f: (b: Blocks) => void): () => void
   onClosed(f: () => void): () => void
   onAi(f: (e: AiReport) => void): () => void
   onFileDrag(f: (e: FileDrag) => void): () => void
@@ -412,7 +437,7 @@ async function pick(options: { title: string; directory?: boolean; multiple?: bo
   }
 }
 
-let resizing: Promise<unknown> = Promise.resolve()
+let shaping: Promise<void> = Promise.resolve()
 
 const tauri = (): Backend => ({
   view: getCurrentWindow().label as Backend['view'],
@@ -503,7 +528,7 @@ const tauri = (): Backend => ({
   aiReload: () => invoke('ai_reload'),
   aiWindow: () => invoke('ai_window'),
   // 一个接一个地发，快速切换页面时最后一次说了算
-  wide: (on) => void (resizing = resizing.then(() => invoke('panel_wide', { on })).catch(() => {})),
+  shape: (shape, moving) => (shaping = shaping.then(() => invoke<void>('panel_shape', { shape, moving })).catch(() => {})),
   onAi: (f) => on('ai-state', f),
   copyKeyDown: () => invoke('copy_key_down'),
   opened: () => invoke('panel_opened'),
@@ -518,6 +543,7 @@ const tauri = (): Backend => ({
   onOpened: (f) => on('panel-opened', f),
   onSection: (f) => on('panel-section', f),
   onBackdrop: (f) => on('panel-backdrop', f),
+  onBlocks: (f) => on('panel-blocks', f),
   onClosed: (f) => on('panel-closed', f),
   onFileDrag: (f) => {
     let paths: string[] = []
