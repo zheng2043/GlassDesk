@@ -14,15 +14,15 @@
 </p>
 <p>
   <img src="docs/games.jpg" width="32%" alt="游戏图标和时长">
-  <img src="docs/ai.jpg" width="32%" alt="面板里的 AI 对话，中间的白色网页是示意">
+  <img src="docs/submit.jpg" width="32%" alt="学习：看回去自己提交过的 Tutorial">
   <img src="docs/term.jpg" width="32%" alt="添加新学期：上课、复习周、考试周和假期">
 </p>
 <p>
-  <img src="docs/submit.jpg" width="32%" alt="学习：看回去自己提交过的 Tutorial">
+  <img src="docs/ai.jpg" width="64%" alt="面板旁边的 AI 对话，左边的白色网页是示意">
   <img src="docs/holiday.jpg" width="32%" alt="假期快乐：课程收起来，可以翻以前的学期">
 </p>
 
-图里的课程、考试和游戏都是编的，应用图标是示意，实际显示应用自己的图标。AI 对话那张中间的白色部分是示意，实际显示的是 AI 网站自己的页面。
+图里的课程、考试和游戏都是编的，应用图标是示意，实际显示应用自己的图标。AI 对话那张左边的白色部分是示意，实际显示的是 AI 网站自己的页面。
 
 ## 下载和安装
 
@@ -57,7 +57,7 @@
 | 工作台 | 上面放工作用的应用，下面是文件，分别放在 `Apps` 和 `Files` 里；能从面板直接拖出去 |
 | 生活 | 社交、音乐、影视等应用，每个分组是一个真的文件夹，可以自己加、改名和删 |
 | 游戏 | 图标网格，双击启动，自动记时长 |
-| AI 对话 | 在面板里直接用 Claude 或 ChatGPT，登录你自己的账号 |
+| AI 对话 | 在面板旁边展开 Claude 或 ChatGPT，和页面同时开着，文件可以直接拖进去，登录你自己的账号 |
 
 ### 学期和假期
 
@@ -108,7 +108,9 @@
 
 ### AI 对话
 
-- **打开：** 点上面的对话气泡，直接在面板里打开。第一次先选 Claude 或 ChatGPT，再在网页里登录你自己的账号，之后点一下就是对话。面板停在这一页时会变宽变高；收起面板或去别的页，对话和没写完的字都还在。两个的登录分开保存，换来换去不用重新登录。
+- **打开：** 点上面的对话气泡，它像气泡一样从面板旁边展开，右边的页面照常用。再点一次收起。第一次先选 Claude 或 ChatGPT，再在网页里登录你自己的账号，之后点一下就是对话。收起面板或去别的页，对话和没写完的字都还在。两个的登录分开保存，换来换去不用重新登录。
+- **问文件：** 按住面板里的文件，拖到对话上松手，和拖进浏览器一样。能不能收、收哪些格式由那个网站决定。
+- **只看对话：** 再点一下导航上现在这一页，页面收起，对话回到导航下面；点任何一页，它又回到旁边。屏幕太窄、旁边放不下时，对话直接在导航下面打开。
 - **登录：** 在面板里用邮箱登录。如果你的账号只能用 Google 登录，可以在设置里打开「用 Edge 小窗口打开」，它会用一个单独的 Edge 小窗口，不在面板里。
 - **费用：** 用的是你自己在 Claude 或 ChatGPT 网站上的账号，不需要 API key。
 
@@ -132,7 +134,7 @@ GlassDesk 的 AI 对话是把网站嵌在面板里。Gemini 要登录 Google 账
 ## 你的数据和隐私
 
 - **哪些会联网：** 只有 AI 对话。你选好并打开它之后，它才连接你选的那个网站，和用浏览器打开一样；不打开就不连。GlassDesk 没有服务器，也不收集任何数据，断网时其他功能照常用。
-- **AI 网页和其他部分是分开的：** 面板里的网页是另外放上去的一个网页视图，数据文件夹和 GlassDesk 的界面分开，两边没有通道，所以网页调用不了 GlassDesk 的操作，也看不到你的课程和文件。文件只有你自己在网页里选了才会上传。
+- **AI 网页和其他部分是分开的：** 面板里的网页是另外放上去的一个网页视图，数据文件夹和 GlassDesk 的界面分开，两边没有通道，所以网页调用不了 GlassDesk 的操作，也看不到你的课程和文件。文件只有你自己在网页里选了，或者拖进去，才会上传。
 - **密码：** GlassDesk 不读取、不保存、不代填你的密码、验证码和网页内容。用 Edge 小窗口时，Edge 自己可能会问你要不要记住密码。你和 AI 说的内容按那个网站自己的隐私政策处理。
 - **登录状态：** 存在 `%LOCALAPPDATA%\com.glassdesk.desktop`，每个 AI 各一个文件夹：面板里的以 `-web` 结尾，Edge 小窗口的以 `-edge` 结尾，和你平时用的 Edge 分开。想清掉，先在网页里退出登录，退出 GlassDesk，再删对应的文件夹。
 - **设置和记录：** 存在 `%APPDATA%\com.glassdesk.desktop\glassdesk.db`，每天自动备份一份到旁边的 `backups`，保留 7 份。
@@ -209,6 +211,7 @@ cargo test -p glassdesk-core
 | `src-tauri/crates/core/src/games.rs`、`shell.rs` | 游戏列表、认进程、计时，以及启动、快捷方式和读图标 |
 | `src-tauri/crates/core/src/presence.rs`、`gone.rs`、`src/Gone.tsx` | 认出已经删掉的游戏和应用 |
 | `src-tauri/src/ai.rs`、`crates/core/src/web.rs`、`src/pages/Ai.tsx` | AI 对话，以及哪些网址能在里面打开 |
+| `src/goo.ts`、`src/shape.ts` | AI 弹出和收回时气泡的形状和动画 |
 | `src-tauri/crates/core/src/notes.rs`、`src/draft.ts` | 笔记的存放和自动保存 |
 | `src-tauri/crates/core/src/matching.rs` | Tutorial 和 Lab 对应哪份课件 |
 | `src-tauri/crates/core/src/homework.rs` | 每份作业的文件夹 |
