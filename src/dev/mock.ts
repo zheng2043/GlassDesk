@@ -209,10 +209,10 @@ export function mock(): Backend {
       change()
     },
     semList: async () => [...(state.next ? [state.next] : []), state.sem!, ...older],
-    schoolScan: async (root) => (log('schoolScan', root), root.includes('XMU') ? found : []),
+    schoolScan: async (root) => (log('schoolScan', root), /\\XMU$/.test(root) ? found : []),
     schoolMissing: async (root, counts) =>
       counts.flatMap((n, y) => {
-        const year = root.includes('XMU') ? found.find((f) => f.n === y + 1) : undefined
+        const year = /\\XMU$/.test(root) ? found.find((f) => f.n === y + 1) : undefined
         const need = Array.from({ length: n }, (_, i) => i + 1).filter((k) => !year?.sems.some((x) => x.n === k))
         return [...(year ? [] : [`Year ${y + 1}`]), ...need.map((k) => `Year ${y + 1}/sem${k}`)]
       }),
@@ -223,6 +223,21 @@ export function mock(): Backend {
       state.fit = null
       change()
     },
+    homePlan: async (name, school) => {
+      if (!name.trim()) throw '请填写名字'
+      const bad = [...`${name}${school}`].find((c) => '\\/:*?"<>|'.includes(c))
+      if (bad) throw `名字里不能有 ${bad}`
+      return { path: `C:\\Users\\me\\Documents\\${name.trim()}`, exists: q.has('made') }
+    },
+    homeMake: async (name, school) => {
+      log('homeMake', name, school)
+      if (q.has('nomake')) throw '建不了 C:\\Users\\me\\Documents：拒绝访问。'
+      const root = `C:\\Users\\me\\Documents\\${name.trim()}`
+      Object.assign(state.settings, { home_root: root, life_root: `${root}\\APP`, games_root: `${root}\\Game`, workspace_root: `${root}\\WorkSpace` })
+      change()
+      return `${root}\\${school.trim()}`
+    },
+    homeReveal: async () => void log('homeReveal'),
     setStudyRoot: async (path) => {
       log('setStudyRoot', path)
       Object.assign(state.sem!, { folder: path, label: path.split('\\').pop() })

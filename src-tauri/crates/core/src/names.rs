@@ -214,11 +214,16 @@ pub fn natural(a: &str, b: &str) -> Ordering {
 
 /// 能不能当 Windows 文件夹名。不能时说明原因。
 pub fn check_folder_name(name: &str) -> Result<(), String> {
+    check_name(name, "课程名")
+}
+
+/// `what` 是这个名字叫什么，写在原因里。
+pub fn check_name(name: &str, what: &str) -> Result<(), String> {
     if name.is_empty() {
-        return Err("请填写课程名".into());
+        return Err(format!("请填写{what}"));
     }
     if let Some(c) = name.chars().find(|c| r#"\/:*?"<>|"#.contains(*c) || c.is_control()) {
-        return Err(format!("课程名里不能有 {c}"));
+        return Err(format!("{what}里不能有 {c}"));
     }
     let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let numbered = |p: &str| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
@@ -226,10 +231,10 @@ pub fn check_folder_name(name: &str) -> Result<(), String> {
         return Err("这个名字被 Windows 保留，请换一个".into());
     }
     if name.ends_with('.') || name.starts_with('.') {
-        return Err("课程名不能以句点开头或结尾".into());
+        return Err(format!("{what}不能以句点开头或结尾"));
     }
     if name.chars().count() > 80 {
-        return Err("课程名太长了".into());
+        return Err(format!("{what}太长了"));
     }
     Ok(())
 }

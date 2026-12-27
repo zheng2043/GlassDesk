@@ -17,14 +17,17 @@ const name = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
  * 学校文件夹：里面按学年和学期分。填读几年、每年几个学期，缺的文件夹会建好，已有的一概不动。
  * `at` 是从现在的学习文件夹认出来的位置，先替用户填上。
  */
-export function SchoolForm({ initial, at, current, action = '确定', onSaved, onCancel }: {
+export function SchoolForm({ initial, at, current, made, action = '确定', onSaved, onCancel, cancel = '以后再说' }: {
   initial: { root: string; sems: number[] } | null
   at: { year: number; num: number } | null
   /** 现在的学习文件夹。不在选的学校文件夹里时，说清楚里面的课件不会跟着搬 */
   current?: string | null
+  /** 学校文件夹刚帮用户建好，不用再选 */
+  made?: boolean
   action?: string
   onSaved: () => void
   onCancel?: () => void
+  cancel?: string
 }) {
   const [root, setRoot] = useState(initial?.root ?? '')
   const [found, setFound] = useState<SchoolYear[]>([])
@@ -80,7 +83,7 @@ export function SchoolForm({ initial, at, current, action = '确定', onSaved, o
   const outside = !!root && !!current && !`${current}\\`.toLowerCase().startsWith(`${root.replace(/[\\/]+$/, '')}\\`.toLowerCase())
   return (
     <div className="grid gap-3">
-      <div>
+      {!made && <div>
         <div className="group">
           <div className="row">
             <span>学校文件夹</span>
@@ -97,7 +100,7 @@ export function SchoolForm({ initial, at, current, action = '确定', onSaved, o
               ? `已经有 ${found.map((y) => y.name + (y.sems.length ? `（${y.sems.map((s) => s.name).join('、')}）` : '')).join('、')}，会直接用，不改名也不移动。`
               : '里面还没有学年文件夹，下面填好就帮你建。'}
         </p>
-      </div>
+      </div>}
       {root && years > 0 && (
         <>
           <div className="group">
@@ -152,7 +155,7 @@ export function SchoolForm({ initial, at, current, action = '确定', onSaved, o
       {outside && <p className="note !pt-0">现在的课程在「{name(current!)}」里，不会自动搬过去。想接着用，把里面的课程文件夹搬进这个学期就行，已读和笔记都认得。</p>}
       {error && <p className="warn px-1" role="alert">{error}</p>}
       <div className="flex gap-2">
-        {onCancel && <button type="button" className="secondary !flex-none" onClick={onCancel}>以后再说</button>}
+        {onCancel && <button type="button" className="secondary !flex-none" onClick={onCancel}>{cancel}</button>}
         <button type="button" className="primary flex-1" disabled={!root || !place || !place.num || busy} onClick={save}>{action}</button>
       </div>
     </div>

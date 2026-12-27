@@ -32,7 +32,7 @@ const NAV: NavItem<Tab>[] = [
   { id: 'life', label: '生活', Icon: Cup },
   { id: 'games', label: '游戏', Icon: Gamepad },
 ]
-type Page = Tab | 'exams' | 'settings' | 'sem' | 'school'
+type Page = Tab | 'exams' | 'settings' | 'sem' | 'school' | 'setup'
 const isTab = (s: string | null): s is Tab => NAV.some((n) => n.id === s)
 const isPage = (s: string | null): s is Page => s === 'settings' || s === 'exams' || s === 'sem' || s === 'school' || isTab(s)
 const isField = (t: EventTarget | null) => t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && !['range', 'checkbox'].includes(t.type))
@@ -201,7 +201,9 @@ export function Panel() {
                 ) : page === 'todo' ? (
                   <Todo state={state} open={showing} />
                 ) : page === 'settings' ? (
-                  <Settings state={state} onAi={() => go('side')} onSem={() => setPage('sem')} onSchool={() => setPage('school')} />
+                  <Settings state={state} onAi={() => go('side')} onSem={() => setPage('sem')} onSchool={() => setPage('school')} onSetup={() => setPage('setup')} />
+                ) : page === 'setup' ? (
+                  <Welcome state={state} onDone={() => setPage('study')} />
                 ) : page === 'sem' ? (
                   <NewSem state={state} onDone={() => setPage('study')} onBack={() => setPage('study')} />
                 ) : page === 'school' ? (

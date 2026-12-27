@@ -4,6 +4,7 @@ pub mod db;
 pub mod files;
 pub mod games;
 pub mod geometry;
+pub mod home;
 pub mod homework;
 pub mod icon;
 pub mod matching;

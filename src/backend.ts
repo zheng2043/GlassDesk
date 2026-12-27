@@ -297,6 +297,11 @@ export interface Backend {
   /** 会新建哪些文件夹 */
   schoolMissing(root: string, sems: number[]): Promise<string[]>
   schoolSave(root: string, sems: number[], year: number, num: number): Promise<void>
+  /** 看看全部文件夹会建在哪里；名字不能用时说明原因 */
+  homePlan(name: string, school: string): Promise<{ path: string; exists: boolean }>
+  /** 在「文档」里建好全部文件夹并用上，返回学校文件夹 */
+  homeMake(name: string, school: string): Promise<string>
+  homeReveal(): Promise<void>
   /** 不再按学年管理，继续用一个普通文件夹 */
   setStudyRoot(path: string): Promise<void>
   saveMemo(memo: Memo): Promise<void>
@@ -453,6 +458,9 @@ const tauri = (): Backend => ({
   schoolScan: (root) => invoke('school_scan', { root }),
   schoolMissing: (root, sems) => invoke('school_missing', { root, sems }),
   schoolSave: (root, sems, year, num) => invoke('school_save', { root, sems, year, num }),
+  homePlan: (name, school) => invoke('home_plan', { name, school }),
+  homeMake: (name, school) => invoke('home_make', { name, school }),
+  homeReveal: () => invoke('home_reveal'),
   setStudyRoot: (path) => invoke('set_study_root', { path }),
   saveMemo: (memo) => invoke('save_memo', { memo }),
   deleteMemo: (id) => invoke('delete_memo', { id }),

@@ -165,7 +165,7 @@ ALTER TABLE app_group ADD COLUMN disk_id TEXT;
 const BEFORE_SEMS: usize = 10;
 
 const SETTING_KEYS: &[&str] = &[
-    "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "life_root", "shelf_life", "shelf_work", "clarity", "hints", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
+    "sem_now", "sem_next", "school_root", "school_sems", "school_asked", "games_root", "workspace_root", "life_root", "home_root", "shelf_life", "shelf_work", "clarity", "hints", "edge", "pill_pos", "pill_monitor", "bubble", "glass", "theme", "onboarded",
     "notify_exam", "notify_assignment", "notify_memo", "notify_ready", "ai", "ai_edge", "folded",
     "shortcut.toggle", "shortcut.study", "shortcut.games", "shortcut.claude",
 ];

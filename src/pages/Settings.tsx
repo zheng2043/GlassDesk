@@ -9,12 +9,20 @@ import { BLANK_PLAN, PlanForm } from './PlanForm'
 
 const SHORTCUT_LABELS = { toggle: '展开或收起面板', study: '打开学习', games: '打开游戏', claude: '打开或收起 AI 对话' }
 
-export function Settings({ state, onAi, onSem, onSchool }: { state: AppState; onAi: () => void; onSem: () => void; onSchool: () => void }) {
+export function Settings({ state, onAi, onSem, onSchool, onSetup }: { state: AppState; onAi: () => void; onSem: () => void; onSchool: () => void; onSetup: () => void }) {
   const sem = activeSem(state) ?? state.sem
+  /** 第一次打开时全跳过了，一个文件夹都还没选 */
+  const bare = !state.school && !sem?.folder && !state.settings.games_root && !state.settings.workspace_root
   const get = (key: string, fallback: string) => state.settings[key] ?? fallback
   return (
     <div className="grid gap-5 pb-4">
       <Group title="文件夹">
+        {bare && (
+          <div className="row">
+            <span className="dim min-w-0 !shrink text-[12.5px]">还没有选文件夹</span>
+            <button className="chip" onClick={onSetup}>帮我建好</button>
+          </div>
+        )}
         {state.school ? (
           <div className="row">
             <span>学校</span>

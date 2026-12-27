@@ -41,6 +41,12 @@ fn places(app: &AppHandle, store: &Store) -> Result<Places, String> {
     Ok(store.db().places(&data))
 }
 
+/// 让面板和文件夹对上，缺的文件夹会建好。
+pub fn sync(app: &AppHandle, store: &Store) -> Result<(), String> {
+    let places = places(app, store)?;
+    store.db().sync_shelves(&places, &shell::link_to_listed)
+}
+
 /// 打开页面和每次改动后调用：先让面板和文件夹对上，再给出名单。
 #[tauri::command(async)]
 pub fn apps_list(app: AppHandle, store: State<'_, Store>) -> Result<Apps, String> {

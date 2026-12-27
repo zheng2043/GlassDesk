@@ -424,6 +424,15 @@ button { cursor: default; }
   .plan dd { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .new-folders { display: grid; gap: 3px; padding: 10px 14px; font-size: 12.5px; }
   .new-folders span { color: var(--dim); line-height: 1.65; }
+  .home-tree { display: grid; gap: 7px; padding: 12px 14px; font-size: 13px; }
+  .home-tree > b { padding-bottom: 2px; }
+  .home-tree > span { display: grid; grid-template-columns: 92px 1fr; gap: 10px; padding-left: 12px; }
+  .home-tree i { font-style: normal; color: var(--dim); }
+  .how { width: 100%; padding-block: 14px; text-align: left; }
+  .row.how > span:first-child { display: grid; gap: 4px; flex: 1; min-width: 0; white-space: normal; }
+  .how b { font-size: 15px; font-weight: 650; }
+  .how i { font-style: normal; font-size: 12.5px; line-height: 1.55; color: var(--dim); }
+  .how svg { flex: none; width: 18px; height: 18px; transform: rotate(-90deg); color: var(--dim); }
   .steps { display: flex; gap: 5px; }
   .steps i { width: 18px; height: 4px; border-radius: 2px; background: var(--faint); }
   .steps [data-on] { background: var(--accent); }

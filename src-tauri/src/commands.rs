@@ -11,6 +11,7 @@ use glassdesk_core::{
     db::{Assignment, Exam, Memo},
     files::{self, Dropped, Entry},
     geometry::Shape,
+    home::Home,
     homework::{Area, Contents},
     names::{role_of, Role},
     notes::{Note, Saved},
@@ -27,7 +28,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 
 /// 现在的学习文件夹看着就在一个学校文件夹里
@@ -201,6 +202,51 @@ pub fn school_save(
     notices.changed();
     dock.notify();
     Ok(())
+}
+
+fn home(app: &AppHandle, name: &str, school: &str) -> Result<Home, String> {
+    let documents = app.path().document_dir().map_err(|_| "找不到 Windows 的「文档」文件夹，请返回选「我自己选文件夹」")?;
+    Home::plan(&documents, name, school)
+}
+
+#[derive(Serialize)]
+pub struct HomePlan {
+    path: PathBuf,
+    /// 已经有这个文件夹了，会接着用
+    exists: bool,
+}
+
+/// 只看看会建在哪里，不建。
+#[tauri::command(async)]
+pub fn home_plan(app: AppHandle, name: String, school: String) -> Result<HomePlan, String> {
+    let path = home(&app, &name, &school)?.root;
+    Ok(HomePlan { exists: path.exists(), path })
+}
+
+/// 建好全部文件夹，让各页都用它们。返回学校文件夹，学年和学期接着填。
+#[tauri::command(async)]
+pub fn home_make(app: AppHandle, store: State<'_, Store>, dock: State<'_, Arc<Dock>>, name: String, school: String) -> Result<PathBuf, String> {
+    let home = home(&app, &name, &school)?;
+    home.make()?;
+    {
+        let db = store.db();
+        for (key, dir) in [("home_root", &home.root), ("life_root", &home.life), ("games_root", &home.games), ("workspace_root", &home.work)] {
+            db.set(key, &dir.to_string_lossy())?;
+        }
+    }
+    // 社交、音乐这些分组的文件夹也先建好；没建成的，打开那一页时会再建并说明原因
+    let _ = crate::apps::sync(&app, &store);
+    dock.notify();
+    Ok(home.school)
+}
+
+#[tauri::command(async)]
+pub fn home_reveal(store: State<'_, Store>) -> Result<(), String> {
+    let root = PathBuf::from(store.db().get("home_root").ok_or("还没有建过")?);
+    if !root.is_dir() {
+        return Err("找不到这个文件夹，可能被移动或改名了".into());
+    }
+    win32::reveal(&root).map_err(|e| e.to_string())
 }
 
 /// 不按学年管理时，选一个普通的课程文件夹。
