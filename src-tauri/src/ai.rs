@@ -7,6 +7,7 @@
 use crate::{dock::Dock, Store};
 use glassdesk_core::{
     autohide::OpenedBy,
+    drag_out::AI_CLASS,
     web::{choice, decide, edge_args, edge_exe, Ai, Go},
     win32,
 };
@@ -348,9 +349,8 @@ fn make_host(panel: HWND) -> Option<HWND> {
     }
     unsafe {
         let instance = HINSTANCE(GetModuleHandleW(None).ok()?.0);
-        let class = w!("GlassDeskAi");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: instance, lpszClassName: class, ..Default::default() });
-        CreateWindowExW(Default::default(), class, w!(""), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 400, 500, Some(panel), None, Some(instance), None).ok()
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), hInstance: instance, lpszClassName: AI_CLASS, ..Default::default() });
+        CreateWindowExW(Default::default(), AI_CLASS, w!(""), WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 400, 500, Some(panel), None, Some(instance), None).ok()
     }
 }
 

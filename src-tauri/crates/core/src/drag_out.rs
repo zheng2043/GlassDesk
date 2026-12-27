@@ -3,7 +3,7 @@
 //! 移动和复制都由接收的一方来做，这里从不删除文件。
 use std::{io, path::Path};
 use windows::{
-    core::{implement, Result, BOOL, HRESULT, HSTRING},
+    core::{implement, w, Result, BOOL, HRESULT, HSTRING, PCWSTR},
     Win32::{
         Foundation::{DRAGDROP_S_CANCEL, DRAGDROP_S_DROP, DRAGDROP_S_USEDEFAULTCURSORS, COLORREF, HWND, POINT, SIZE, S_OK},
         Graphics::Gdi::DeleteObject,
@@ -16,13 +16,16 @@ use windows::{
             HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE},
             Shell::{IShellFolder, CLSID_DragDropHelper, IDragSourceHelper, IShellItemImageFactory, SHBindToParent, SHCreateItemFromParsingName, SHParseDisplayName, SHDRAGIMAGE, SIIGBF_ICONONLY},
-            WindowsAndMessaging::{GetAncestor, GetCursorPos, GetWindowThreadProcessId, LoadCursorW, SetCursor, WindowFromPoint, GA_ROOT, IDC_NO},
+            WindowsAndMessaging::{GetAncestor, GetClassNameW, GetCursorPos, GetWindowThreadProcessId, LoadCursorW, SetCursor, WindowFromPoint, GA_PARENT, GA_ROOT, IDC_NO},
         },
     },
 };
 
 /// 判断鼠标下的窗口是不是自己的：放在那里等于没拖。
 type Home = fn(HWND) -> bool;
+
+/// 套在 AI 网页外面的那个窗口
+pub const AI_CLASS: PCWSTR = w!("GlassDeskAi");
 
 /// GlassDesk 自己的窗口。嵌在里面的网页属于别的进程，所以看最外层的那个。
 fn ours(h: HWND) -> bool {
@@ -31,9 +34,28 @@ fn ours(h: HWND) -> bool {
     pid == std::process::id()
 }
 
+/// 在 AI 网页上：文件交给网页，和拖进浏览器一样。
+fn in_ai(mut h: HWND) -> bool {
+    let mut name = [0u16; 32];
+    while !h.is_invalid() {
+        let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+        if name[..n] == *unsafe { AI_CLASS.as_wide() } {
+            return true;
+        }
+        h = unsafe { GetAncestor(h, GA_PARENT) };
+    }
+    false
+}
+
 fn over(home: Home) -> bool {
     let mut p = POINT::default();
-    unsafe { GetCursorPos(&mut p).is_ok() && home(GetAncestor(WindowFromPoint(p), GA_ROOT)) }
+    unsafe {
+        if GetCursorPos(&mut p).is_err() {
+            return false;
+        }
+        let h = WindowFromPoint(p);
+        !in_ai(h) && home(GetAncestor(h, GA_ROOT))
+    }
 }
 
 #[implement(IDropSource)]
@@ -255,6 +277,18 @@ mod tests {
         drag(panel.0 as isize, &file, Kind::File, home).unwrap();
         assert!(GOT.lock().unwrap().is_empty());
         assert!(drag(panel.0 as isize, &dir.join("没有.txt"), Kind::File, home).is_ok());
+        // 面板里的 AI 网页是例外：文件交给它
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: AI_CLASS, ..Default::default() });
+            let ai = CreateWindowExW(Default::default(), AI_CLASS, None, WS_CHILD | WS_VISIBLE, 0, 120, 200, 80, Some(panel), None, None, None).unwrap();
+            let page = CreateWindowExW(Default::default(), windows::core::w!("gd_drag"), None, WS_CHILD | WS_VISIBLE, 0, 0, 200, 80, Some(ai), None, None, None).unwrap();
+            assert!(in_ai(ai) && in_ai(page) && !in_ai(panel) && !in_ai(desk));
+            RegisterDragDrop(page, &IDropTarget::from(Target)).unwrap();
+            SetWindowPos(ai, None, 0, 60, 200, 140, SWP_NOZORDER).unwrap();
+            SetWindowPos(page, None, 0, 0, 200, 140, SWP_NOZORDER).unwrap();
+        }
+        assert_eq!(go(320, Kind::File), [file.clone()], "放到 AI 网页上，网页收到文件");
+        assert!(file.exists());
         for h in [panel, desk] {
             unsafe { DestroyWindow(h).unwrap() };
         }
