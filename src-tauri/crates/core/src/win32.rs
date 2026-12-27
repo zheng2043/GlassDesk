@@ -4,7 +4,7 @@ use std::{ffi::c_void, mem::size_of, os::windows::ffi::OsStrExt, path::Path, tim
 use windows::{
     core::{w, BOOL, HSTRING, PCWSTR},
     Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, POINT, RECT},
+        Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
             Dwm::{
                 DwmFlush, DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -20,7 +20,7 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Shell::{
-                SHFileOperationW, ShellExecuteW, SHQueryUserNotificationState, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
+                DefSubclassProc, SetWindowSubclass, SHFileOperationW, ShellExecuteW, SHQueryUserNotificationState, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
                 FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, QUNS_BUSY, QUNS_PRESENTATION_MODE,
                 QUNS_RUNNING_D3D_FULL_SCREEN, SHFILEOPSTRUCTW,
             },
@@ -129,6 +129,38 @@ pub fn no_system_frame(h: isize) {
     };
     set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0 as u32);
     set(DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+}
+
+/// 标题栏、关闭按钮和边框
+const FRAME: u32 = WS_CAPTION.0 | WS_SYSMENU.0 | WS_THICKFRAME.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
+
+/// 窗口库建的窗口其实带着标题栏，只是把它的高度算成 0。窗口被 `keep_only` 切过以后，
+/// Windows 会改用老式的画法，把标题栏和关闭按钮直接画在内容上面。
+/// 所以这里真的去掉它们，以后谁改窗口样式也加不回来。要在建这个窗口的线程上调用。
+pub fn never_draw_frame(h: isize) {
+    unsafe extern "system" fn frameless(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        // 老式主题画标题栏和边框的两个内部消息，没有公开的名字
+        const DRAW_CAPTION: u32 = 0xAE;
+        const DRAW_FRAME: u32 = 0xAF;
+        match m {
+            WM_STYLECHANGING if w.0 as i32 == GWL_STYLE.0 => {
+                let new = &mut (*(l.0 as *mut STYLESTRUCT)).styleNew;
+                *new = *new & !FRAME | WS_POPUP.0;
+                DefSubclassProc(h, m, w, l)
+            }
+            WM_NCPAINT | DRAW_CAPTION | DRAW_FRAME => LRESULT(0),
+            // -1 是只记下前后台变了，不重画边框
+            WM_NCACTIVATE => DefSubclassProc(h, m, w, LPARAM(-1)),
+            _ => DefSubclassProc(h, m, w, l),
+        }
+    }
+    unsafe {
+        let _ = SetWindowSubclass(hwnd(h), Some(frameless), 1, 0);
+        // 经过上面的 WM_STYLECHANGING，样式就改好了
+        SetWindowLongW(hwnd(h), GWL_STYLE, GetWindowLongW(hwnd(h), GWL_STYLE));
+        let same = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd(h), None, 0, 0, 0, 0, same);
+    }
 }
 
 /// 等桌面画完一帧，例如刚隐藏的窗口真正从屏幕上消失。
@@ -326,10 +358,7 @@ pub(crate) static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::{
-        Foundation::{LRESULT, WPARAM},
-        System::LibraryLoader::GetModuleHandleW,
-    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
     unsafe extern "system" fn plain(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         DefWindowProcW(h, m, w, l)
@@ -371,6 +400,59 @@ mod tests {
         keep_only(h, None);
         assert!(at(910, 510) && at(1190, 690));
         unsafe { DestroyWindow(hwnd(h)).unwrap() };
+    }
+
+    /// 照着窗口库的做法：带标题栏的样式，但是把标题栏的高度算成 0，内容涂成绿色
+    unsafe extern "system" fn like_tao(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        match m {
+            WM_NCCALCSIZE => LRESULT(0),
+            WM_ERASEBKGND => {
+                let mut r = RECT::default();
+                GetClientRect(h, &mut r).unwrap();
+                let green = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x0000ff00));
+                FillRect(HDC(w.0 as _), &r, green);
+                let _ = DeleteObject(green.into());
+                LRESULT(1)
+            }
+            _ => DefWindowProcW(h, m, w, l),
+        }
+    }
+
+    #[test]
+    fn no_title_bar_even_after_cutting_the_window() {
+        let _screen = SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+        unsafe {
+            let class = w!("gd_like_tao");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(like_tao), lpszClassName: class, ..Default::default() });
+            // 四边和中间都应该是绿的
+            let area = Rect { x: 1300, y: 500, w: 300, h: 200 };
+            let framed = |fix: bool| {
+                let h = CreateWindowExW(WS_EX_WINDOWEDGE, class, w!(""), WS_CAPTION | WS_SYSMENU | WS_CLIPSIBLINGS, 0, 0, 90, 90, None, None, None, None).unwrap();
+                let id = h.0 as isize;
+                if fix {
+                    never_draw_frame(id);
+                }
+                keep_only(id, Some(Rect { x: 200, y: 0, w: 100, h: 200 }));
+                place(id, area, true);
+                keep_only(id, None);
+                // 窗口库自己改样式时会整个重写一遍
+                SetWindowLongW(h, GWL_STYLE, (WS_CAPTION | WS_SYSMENU | WS_CLIPSIBLINGS | WS_VISIBLE).0 as i32);
+                let _ = RedrawWindow(Some(h), None, None, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+                for on in [1, 0, 1] {
+                    SendMessageW(h, WM_NCACTIVATE, Some(WPARAM(on)), Some(LPARAM(0)));
+                }
+                SendMessageW(h, WM_NCPAINT, Some(WPARAM(1)), Some(LPARAM(0)));
+                let px = capture(area, area.w, area.h).unwrap();
+                let style = GetWindowLongW(h, GWL_STYLE) as u32;
+                assert_eq!(window_rect(id), Some(area));
+                DestroyWindow(h).unwrap();
+                let green = (0..area.h).all(|y| (0..area.w).all(|x| px[(y * stride(area.w) + x * 3) as usize..][..3] == [0, 255, 0]));
+                (style & FRAME != 0, !green)
+            };
+            // Wine 不会把标题栏画到内容上，所以没处理时只能看到样式还在；真正的 Windows 会画出来
+            assert!(framed(false).0);
+            assert_eq!(framed(true), (false, false));
+        }
     }
 
     #[test]

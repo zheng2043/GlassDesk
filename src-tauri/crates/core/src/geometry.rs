@@ -217,7 +217,8 @@ pub fn layout(m: &Monitor, edge: Edge, pos: f64) -> Layout {
     Layout { window: all, narrow, wide, beside }
 }
 
-fn join(a: Rect, b: Rect) -> Rect {
+/// 把两块都包进去的最小的一块。
+pub fn join(a: Rect, b: Rect) -> Rect {
     let (x, y) = (a.x.min(b.x), a.y.min(b.y));
     Rect { x, y, w: a.right().max(b.right()) - x, h: a.bottom().max(b.bottom()) - y }
 }
@@ -238,6 +239,19 @@ impl Layout {
     /// 这种样子停稳以后用到的那一块，包括阴影，坐标从窗口左上角算起。
     pub fn shape_area(&self, shape: Shape, scale: f64) -> Rect {
         self.inside(grow(self.body(shape), px(PANEL_MARGIN, scale)))
+    }
+
+    /// 从一种样子变到另一种的路上用到的那一块：两头都包进去，远离屏幕边的那一侧再多留一些给气泡超出去。
+    pub fn moving_area(&self, from: Shape, to: Shape, edge: Edge, scale: f64) -> Rect {
+        let r = join(self.shape_area(from, scale), self.shape_area(to, scale));
+        let more = px(SWELL, scale);
+        match edge {
+            Edge::Left => Rect { w: (r.w + more).min(self.window.w), ..r },
+            Edge::Right => {
+                let x = (r.x - more).max(0);
+                Rect { x, w: r.right() - x, ..r }
+            }
+        }
     }
 
     /// 换算成从窗口左上角算起。
@@ -314,6 +328,10 @@ mod tests {
                     for shape in [Shape::Off, Shape::Side, Shape::Below] {
                         let a = l.shape_area(shape, s);
                         assert!(inside(Rect { x: 0, y: 0, ..l.window }, a), "{why} {shape:?}");
+                        for to in [Shape::Off, Shape::Side, Shape::Below] {
+                            let way = l.moving_area(shape, to, edge, s);
+                            assert!(inside(Rect { x: 0, y: 0, ..l.window }, way) && inside(way, a) && inside(way, l.shape_area(to, s)), "{why} {shape:?} {to:?}");
+                        }
                     }
                     assert!(inside(m.work, pill_rect(&m, edge, pos)));
                 }

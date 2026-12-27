@@ -119,6 +119,8 @@ struct Inner {
     opened: Option<Opened>,
     /// AI 在哪里。收起时也记着，下次展开直接是这个样子
     shape: Shape,
+    /// 正在动时窗口留出的那一块
+    way: Option<Rect>,
 }
 
 pub struct Dock {
@@ -166,6 +168,7 @@ impl Dock {
         let pill = build_window(app, "pill", 52.0, 104.0)?;
         let panel = build_window(app, "panel", 408.0 + 2.0 * PANEL_MARGIN, 720.0 + 2.0 * PANEL_MARGIN)?;
         let (pill_hwnd, panel_hwnd) = (pill.hwnd()?.0 as isize, panel.hwnd()?.0 as isize);
+        win32::never_draw_frame(panel_hwnd);
         Ok(Arc::new(Dock {
             app: app.clone(),
             pill,
@@ -187,6 +190,7 @@ impl Dock {
                 last_bubble: None,
                 opened: None,
                 shape: Shape::Off,
+                way: None,
             }),
             wake: Condvar::new(),
             motion: AtomicU64::new(0),
@@ -340,17 +344,17 @@ impl Dock {
         self.hold.store(on, SeqCst);
     }
 
-    /// AI 弹出、收回或换地方。动的时候整个窗口都能画，停稳后只留用到的那一块，别处点得到后面。
+    /// AI 弹出、收回或换地方。动的时候留出路上用到的，停稳后只留停下的那一块，别处点得到后面。
     pub fn set_shape(self: &Arc<Self>, shape: Shape, moving: bool) {
         let Some((m, edge, pos)) = self.place() else { return };
-        let stale = {
+        let (from, stale) = {
             let mut s = self.lock();
-            s.shape = shape;
+            let from = std::mem::replace(&mut s.shape, shape);
             s.zone = geometry::keep_open_zone(&m, edge, pos, shape);
             if !s.open {
                 return;
             }
-            s.taken.is_none_or(|t| t.elapsed() > FRESH)
+            (from, s.taken.is_none_or(|t| t.elapsed() > FRESH))
         };
         if moving {
             // 嵌在里面的网页不会跟着动，先藏起来，停稳了网页会再叫它出来
@@ -360,8 +364,21 @@ impl Dock {
                 self.refresh_backdrop();
             }
         }
-        let area = (!moving).then(|| geometry::layout(&m, edge, pos).shape_area(shape, m.scale));
-        win32::keep_only(self.panel_hwnd, area);
+        let l = geometry::layout(&m, edge, pos);
+        let area = {
+            let mut s = self.lock();
+            // 动到一半掉头时，原来那段路还在用
+            let before = s.way.take().filter(|_| moving);
+            if moving {
+                let way = l.moving_area(from, shape, edge, m.scale);
+                let way = before.map_or(way, |b| geometry::join(b, way));
+                s.way = Some(way);
+                way
+            } else {
+                l.shape_area(shape, m.scale)
+            }
+        };
+        win32::keep_only(self.panel_hwnd, Some(area));
     }
 
     /// 从面板里打开了别的程序：让开，除非用户把面板固定住了。
