@@ -200,6 +200,8 @@ impl Dock {
         let pill = build_window(app, "pill", 76.0, 108.0)?;
         let panel = build_window(app, "panel", 408.0 + 2.0 * PANEL_MARGIN, 720.0 + 2.0 * PANEL_MARGIN)?;
         let (pill_hwnd, panel_hwnd) = (pill.hwnd()?.0 as isize, panel.hwnd()?.0 as isize);
+        // 这两个窗口都会被切掉一部分
+        win32::never_draw_frame(pill_hwnd);
         win32::never_draw_frame(panel_hwnd);
         Ok(Arc::new(Dock {
             app: app.clone(),
