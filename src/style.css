@@ -260,9 +260,44 @@ button { cursor: default; }
   .strip-row b { font-weight: 700; }
   .strip-course { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .strip-left { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .strip-dots { font-size: 9px; font-variant-numeric: tabular-nums; position: absolute; right: 11px; top: 50%; translate: 0 -50%; display: grid; gap: 3px; }
-  .strip-dots i { width: 4px; height: 4px; border-radius: 2px; background: currentColor; opacity: 0.35; transition: height 0.25s, opacity 0.25s; }
-  .strip-dots [data-on] { height: 9px; opacity: 1; }
+  .dots { position: absolute; right: 0; top: 0; pointer-events: none; }
+  .strip-row { padding-right: 36px; }
+
+  /* 导航和它缩成的按钮 */
+  .rail { position: relative; flex: none; height: var(--m-tall); }
+  .rail > .strip { display: block; margin-left: var(--m-strip); width: calc(100% - var(--m-strip)); }
+  .rail-nav { position: absolute; z-index: 2; left: var(--m-x); top: var(--m-y); width: var(--m-w); height: var(--m-h); border-radius: var(--m-r); }
+  .rail:not([data-mini]) .rail-nav { max-width: calc(100% + 9px); }
+  .rail-nav > div { border-radius: inherit; }
+  .rail-nav .spot { height: 100%; border-radius: inherit; }
+  .rail-nav .spot > button { opacity: var(--m-icons); min-width: 0; padding: 0; }
+  .rail-nav .spot-beam, .rail-nav .spot-rim { opacity: calc(var(--power) * var(--m-icons)); }
+  .mini-nav { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 3px; border-radius: inherit; overflow: hidden; color: #f4f6ff; opacity: var(--m-mini); pointer-events: none; background: radial-gradient(26px 2px at 50% 0, #dcebff 40%, transparent), radial-gradient(30px 16px at 50% 0, rgb(220 235 255 / 0.38), transparent); }
+  .rail[data-mini] .mini-nav { pointer-events: auto; }
+  .mini-nav svg { flex: none; scale: var(--m-fit); }
+  .mini-nav svg + svg { margin-left: calc((var(--m-fit) - 1) * 14px); opacity: 0.7; }
+
+  /* 设置：左边分类，右边只滚动这一类 */
+  .page[data-page='settings'] { overflow: hidden; padding-bottom: 0; }
+  .cfg { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 12px; height: 100%; padding-bottom: 14px; }
+  .cfg-list { display: flex; flex-direction: column; justify-content: space-between; padding: 5px; border-radius: 23px; min-height: 0; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+  .cfg-list button { position: relative; flex: 0 1 62px; display: grid; place-items: center; border-radius: 18px; font-size: 11px; font-weight: 600; color: var(--dim); }
+  .cfg-list button > * { grid-area: 1 / 1; transition: transform 0.24s cubic-bezier(0.2, 1.2, 0.4, 1), opacity 0.18s; }
+  .cfg-list button span { opacity: 0; transform: translateY(17px); white-space: nowrap; }
+  .cfg-list button:is(:hover, :focus-visible) { color: var(--ink); }
+  .cfg-list button:is(:hover, :focus-visible) svg { transform: translateY(-8px); }
+  .cfg-list button:is(:hover, :focus-visible) span { opacity: 1; transform: translateY(12px); }
+  .cfg-list [aria-current] { color: light-dark(#0b0e15, #fff); background: radial-gradient(ellipse 90% 90% at 24% 0, light-dark(rgb(255 255 255 / 0.8), rgb(255 255 255 / 0.4)), light-dark(rgb(255 255 255 / 0.4), rgb(255 255 255 / 0.17)) 70%); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.5), 1px 3px 7px rgb(0 0 0 / 0.18); }
+  .cfg-page { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; overflow-y: auto; padding: 0 2px 18px 0; scrollbar-width: thin; scrollbar-color: var(--faint) transparent; animation: rise 0.26s cubic-bezier(0.2, 0.8, 0.2, 1); }
+  .cfg-page .folder { max-width: 190px; }
+  .cfg-page :is(section, div, form, label, fieldset) { min-width: 0; }
+  .cfg-page input:not([type='checkbox'], [type='range']) { max-width: 100%; }
+  .cfg-page .grid { grid-template-columns: minmax(0, 1fr); }
+  .cfg-page .row:not(.flex-col) { flex-wrap: wrap; }
+  .cfg-page .row:has(> .switch) { flex-wrap: nowrap; }
+  .cfg-page .row:has(> .switch) > span { flex: 1; min-width: 0; }
+  .cfg-page .segmented button { padding: 0 10px; white-space: nowrap; }
+  .cfg-page input[type='date'] { min-width: 0; padding-inline: 8px; font-size: 13px; }
 
   /* ---------- 聚光追踪导航 ---------- */
   /* 底栏在深浅主题下都是深色，光一直是冷白光 */

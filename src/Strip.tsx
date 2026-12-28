@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type WheelEvent } from 'react'
 import type { ExamKind } from './backend'
+import { Dots } from './Dots'
 
 const EVERY = 5000
 const SLIDE = 420
@@ -90,11 +91,7 @@ export function Strip({ items, height, open, title, onOpen }: {
           <span className="strip-row" key={i} aria-hidden={i !== (n > 1 ? at + 1 : 0)}>{r.row}</span>
         ))}
       </span>
-      {n > 1 && (
-        <span className="strip-dots" aria-hidden>
-          {n > (height > 34 ? 6 : 3) ? `${real + 1}/${n}` : items.map((r, i) => <i key={r.key} data-on={i === real || undefined} />)}
-        </span>
-      )}
+      {n > 1 && <Dots at={at} n={n} height={height} still={drag !== null} />}
     </button>
   )
 }
