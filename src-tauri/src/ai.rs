@@ -249,6 +249,8 @@ struct View {
     ready: bool,
     /// 藏起来的次数，用来认出一直没再打开过的
     hidden: u32,
+    /// 网页现在缩放到多大
+    zoom: f64,
 }
 
 impl View {
@@ -267,6 +269,8 @@ thread_local! {
     static VIEWS: RefCell<Vec<View>> = const { RefCell::new(vec![]) };
     static NOW: Cell<Option<(Ai, RECT, i32)>> = const { Cell::new(None) };
     static DARK: Cell<bool> = const { Cell::new(true) };
+    /// 小屏幕上网页跟着界面一起缩小
+    static ZOOM: Cell<f64> = const { Cell::new(1.0) };
 }
 /// 面板现在停在内嵌的 AI 页上
 static WANTED: AtomicBool = AtomicBool::new(false);
@@ -315,6 +319,11 @@ fn arrange() {
                     SetWindowRgn(host, Some(CreateRoundRectRgn(0, 0, w + 1, h + 1, 2 * round, 2 * round)), false);
                     let _ = SetWindowPos(host, Some(HWND_TOP), r.left, r.top, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
                     if let Some(web) = web {
+                        // 只在屏幕换了的时候设，用户在网页里自己放大缩小过的就留着
+                        let zoom = ZOOM.get();
+                        if view_of(ai, |v| std::mem::replace(&mut v.zoom, zoom)) != Some(zoom) {
+                            let _ = web.SetZoomFactor(zoom);
+                        }
                         let _ = web.SetBounds(RECT { left: 0, top: 0, right: w, bottom: h });
                         let _ = web.SetIsVisible(true);
                         let _ = web.NotifyParentWindowPositionChanged();
@@ -369,7 +378,7 @@ fn place(panel: HWND, ai: Ai, area: RECT, round: i32) {
     NOW.set(Some((ai, area, round)));
     if view_of(ai, |_| ()).is_none() {
         let Some(host) = make_host(panel) else { return tell(ai, "failed", "打不开网页") };
-        VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0 }));
+        VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0, zoom: 1.0 }));
         unsafe { start_web(ai, host) };
     }
     arrange();
@@ -392,16 +401,19 @@ pub fn ai_show(app: AppHandle, frame: Frame) -> Result<(), String> {
     let _ = APP.set(app.clone());
     let (ai, edge) = chosen(&app);
     let window = app.get_webview_window("panel").ok_or("面板还没准备好")?;
-    if edge || !app.state::<Arc<Dock>>().is_open() {
+    let dock = app.state::<Arc<Dock>>();
+    if edge || !dock.is_open() {
         return Ok(());
     }
     WANTED.store(true, SeqCst);
-    let (area, round) = scaled(frame, window.scale_factor().map_err(|e| e.to_string())?);
+    let (scale, zoom) = dock.scale().ok_or("找不到屏幕")?;
+    let (area, round) = scaled(frame, scale);
     let panel = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
     app.run_on_main_thread(move || {
         // 排到这里时可能已经收起了
         if WANTED.load(SeqCst) {
             DARK.set(frame.dark);
+            ZOOM.set(zoom);
             put_down_others(None);
             place(HWND(panel as *mut _), ai, area, round);
         }
@@ -617,7 +629,7 @@ mod tests {
             let panel = CreateWindowExW(Default::default(), w!("GdTestPanel"), w!(""), WS_POPUP | WS_VISIBLE, 300, 100, 600, 800, None, None, None, None).unwrap();
             let add = |ai| {
                 let host = make_host(panel).unwrap();
-                VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0 }));
+                VIEWS.with(|v| v.borrow_mut().push(View { ai, host, web: None, ready: false, hidden: 0, zoom: 1.0 }));
                 host
             };
             let (claude, gpt) = (add(Ai::Claude), add(Ai::ChatGpt));

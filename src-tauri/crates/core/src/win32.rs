@@ -45,13 +45,8 @@ unsafe extern "system" fn add_monitor(m: HMONITOR, _: HDC, _: *mut RECT, out: LP
         let info = ex.monitorInfo;
         let (mut dx, mut dy) = (96, 96);
         let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-        out.push(Monitor {
-            full: rect(info.rcMonitor),
-            work: rect(info.rcWork),
-            scale: dx as f64 / 96.0,
-            primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
-            name: ex.szDevice,
-        });
+        let primary = info.dwFlags & MONITORINFOF_PRIMARY != 0;
+        out.push(Monitor::new(rect(info.rcMonitor), rect(info.rcWork), dx as f64 / 96.0, primary, ex.szDevice));
     }
     true.into()
 }
@@ -90,6 +85,14 @@ pub fn place(h: isize, r: Rect, show: bool) {
     }
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), r.x, r.y, r.w, r.h, flags);
+    }
+}
+
+/// 摆好并显示。换到缩放比例不同的屏幕时，窗口库会跟着改一次窗口的大小，那时再摆一次。
+pub fn place_exactly(h: isize, r: Rect) {
+    place(h, r, true);
+    if window_rect(h).is_some_and(|now| now != r) {
+        place(h, r, true);
     }
 }
 
@@ -528,7 +531,7 @@ mod tests {
     fn system_queries_answer() {
         let ms = monitors();
         assert_eq!(ms.iter().filter(|m| m.primary).count(), 1);
-        assert!(ms.iter().all(|m| m.scale >= 1.0 && m.full.w > 0 && m.name().contains("DISPLAY")));
+        assert!(ms.iter().all(|m| m.scale >= 0.8 && m.full.w > 0 && m.name().contains("DISPLAY")));
         assert!(cursor_pos().is_some());
         let _ = (fullscreen(), mouse_down(), ctrl_down(), foreground());
         next_frame();

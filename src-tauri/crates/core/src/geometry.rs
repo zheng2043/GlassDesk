@@ -42,26 +42,48 @@ impl Edge {
 pub struct Monitor {
     pub full: Rect,
     pub work: Rect,
+    /// 界面的一个 CSS 像素在这块屏幕上是几个物理像素：系统的缩放比例再乘上 `zoom`
     pub scale: f64,
+    /// 小屏幕上整个界面缩小多少，大屏幕是 1
+    pub zoom: f64,
     pub primary: bool,
     /// Windows 给这块屏幕的名字，如 `\\.\DISPLAY1`
     pub name: [u16; 32],
 }
 
 impl Monitor {
+    /// `dpi` 是系统的缩放比例，150% 就是 1.5。
+    pub fn new(full: Rect, work: Rect, dpi: f64, primary: bool, name: [u16; 32]) -> Monitor {
+        let zoom = fit(f64::from(full.w.max(full.h)) / dpi);
+        Monitor { full, work, scale: dpi * zoom, zoom, primary, name }
+    }
+
     pub fn name(&self) -> String {
         let end = self.name.iter().position(|c| *c == 0).unwrap_or(32);
         String::from_utf16_lossy(&self.name[..end])
     }
 }
 
+/// 屏幕的长边算上系统缩放后有这么多像素，界面就是原来的大小；到 `SMALL` 时缩到 `MIN_ZOOM`，更小也不再缩，免得字看不清
+const LARGE: f64 = 1920.0;
+const SMALL: f64 = 1280.0;
+const MIN_ZOOM: f64 = 0.8;
+
+/// 界面缩到多大。按 5% 一档，字的边缘整齐一些。
+fn fit(long_side: f64) -> f64 {
+    let zoom = MIN_ZOOM + (long_side - SMALL) / (LARGE - SMALL) * (1.0 - MIN_ZOOM);
+    (zoom.clamp(MIN_ZOOM, 1.0) * 20.0).round() / 20.0
+}
+
 const PANEL_W: f64 = 408.0;
 const PANEL_MAX_H: f64 = 720.0;
 /// AI 在导航下面时，面板的大小
 const WIDE_W: f64 = 580.0;
+const WIDE_SMALL_W: f64 = 540.0;
 const WIDE_MAX_H: f64 = 940.0;
 /// AI 在面板旁边时，它自己多宽；放不下最窄的，就只能放在导航下面
 const BESIDE_W: f64 = 600.0;
+const BESIDE_SMALL_W: f64 = 440.0;
 const BESIDE_MIN_W: f64 = 380.0;
 const BESIDE_GAP: f64 = 14.0;
 /// 气泡展开时会先超出一点再弹回来，窗口在远离屏幕边的那一侧多留一些
@@ -72,8 +94,16 @@ const LEAVE_RANGE: f64 = 60.0;
 /// 滑入动画画在网页里也不会穿到隔壁屏幕。
 pub const PANEL_MARGIN: f64 = 20.0;
 const PANEL_GAP: f64 = PANEL_MARGIN;
-const PILL_W: f64 = 52.0;
-const PILL_H: f64 = 104.0;
+/// 挂件的窗口。圆气泡飘出来时正好在正中间，下面留给考试的小气泡
+const PILL_W: f64 = 76.0;
+const PILL_H: f64 = 108.0;
+/// 圆气泡的中心离窗口顶上多远
+const BALL_Y: f64 = 37.0;
+/// 气泡中心离屏幕边多远：平时有三分之一在屏幕外面，鼠标靠近时整个飘出来
+const BALL_IN: f64 = 9.7;
+const BALL_OUT: f64 = 38.0;
+/// 平时露在外面的那一截，窗口别的地方点得到后面
+const PILL_REST_W: f64 = 48.0;
 /// 按下后移动超过这么多才算拖动，手抖一下仍然是点击
 const DRAG_START: f64 = 5.0;
 const BUBBLE_W: f64 = 316.0;
@@ -83,6 +113,11 @@ const PILL_GAP: f64 = 0.0;
 
 fn px(v: f64, scale: f64) -> i32 {
     (v * scale).round() as i32
+}
+
+/// 小屏幕上用窄一点的，大屏幕上用宽的，中间按比例。
+fn between(small: f64, large: f64, m: &Monitor) -> f64 {
+    small + (large - small) * (m.zoom - MIN_ZOOM) / (1.0 - MIN_ZOOM)
 }
 
 /// 这一侧紧挨着另一块屏幕时，默认不停靠在这里，免得夹在两块屏幕中间。
@@ -139,12 +174,12 @@ pub fn dock_at(monitors: &[Monitor], pill: Rect) -> Option<(Monitor, Edge, f64)>
 /// 提醒气泡的窗口，在挂件旁边，朝屏幕里面。
 pub fn bubble_window(m: &Monitor, edge: Edge, pos: f64) -> Rect {
     let pill = pill_rect(m, edge, pos);
-    let (w, h) = (px(BUBBLE_W, m.scale), px(BUBBLE_H, m.scale));
+    let (w, h, rest) = (px(BUBBLE_W, m.scale), px(BUBBLE_H, m.scale), px(PILL_REST_W, m.scale));
     let x = match edge {
-        Edge::Left => pill.right(),
-        Edge::Right => pill.x - w,
+        Edge::Left => pill.x + rest,
+        Edge::Right => pill.right() - rest - w,
     };
-    let y = (pill.y + pill.h / 2 - h / 2).clamp(m.work.y, (m.work.bottom() - h).max(m.work.y));
+    let y = (ball(m, edge, pos, false).1 - h / 2).clamp(m.work.y, (m.work.bottom() - h).max(m.work.y));
     Rect { x, y, w, h }
 }
 
@@ -164,15 +199,14 @@ pub enum Shape {
 /// 面板展开后的位置，垂直方向尽量和挂件对齐，并保证整块都在工作区内。
 fn panel_rect(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
     let gap = px(PANEL_GAP, m.scale);
-    let (w, h) = if wide { (WIDE_W, WIDE_MAX_H) } else { (PANEL_W, PANEL_MAX_H) };
+    let (w, h) = if wide { (between(WIDE_SMALL_W, WIDE_W, m), WIDE_MAX_H) } else { (PANEL_W, PANEL_MAX_H) };
     let w = px(w, m.scale).min(m.work.w - 2 * gap);
     let h = px(h, m.scale).min(m.work.h - 2 * gap);
     let x = match edge {
         Edge::Left => m.work.x + gap,
         Edge::Right => m.work.right() - gap - w,
     };
-    let pill = pill_rect(m, edge, pos);
-    let centre = pill.y + pill.h / 2;
+    let centre = ball(m, edge, pos, false).1;
     let top = m.work.y + gap;
     let y = (centre - h / 2).clamp(top, (m.work.bottom() - gap - h).max(top));
     Rect { x, y, w, h }
@@ -193,16 +227,16 @@ pub struct Layout {
 
 pub fn layout(m: &Monitor, edge: Edge, pos: f64) -> Layout {
     let (narrow, wide) = (panel_rect(m, edge, pos, false), panel_rect(m, edge, pos, true));
-    let (gap, between) = (px(PANEL_GAP, m.scale), px(BESIDE_GAP, m.scale));
+    let (gap, slit) = (px(PANEL_GAP, m.scale), px(BESIDE_GAP, m.scale));
     let room = match edge {
-        Edge::Left => m.work.right() - gap - narrow.right() - between,
-        Edge::Right => narrow.x - between - m.work.x - gap,
+        Edge::Left => m.work.right() - gap - narrow.right() - slit,
+        Edge::Right => narrow.x - slit - m.work.x - gap,
     };
-    let w = px(BESIDE_W, m.scale).min(room);
+    let w = px(between(BESIDE_SMALL_W, BESIDE_W, m), m.scale).min(room);
     let beside = (w >= px(BESIDE_MIN_W, m.scale)).then(|| {
         let x = match edge {
-            Edge::Left => narrow.right() + between,
-            Edge::Right => narrow.x - between - w,
+            Edge::Left => narrow.right() + slit,
+            Edge::Right => narrow.x - slit - w,
         };
         Rect { x, w, ..narrow }
     });
@@ -275,6 +309,23 @@ pub fn pill_rect(m: &Monitor, edge: Edge, pos: f64) -> Rect {
     Rect { x, y, w, h }
 }
 
+/// 圆气泡的中心，屏幕坐标。`out` 是飘出来以后。
+pub fn ball(m: &Monitor, edge: Edge, pos: f64, out: bool) -> (i32, i32) {
+    let r = pill_rect(m, edge, pos);
+    let away = px(if out { BALL_OUT } else { BALL_IN }, m.scale);
+    let x = match edge {
+        Edge::Left => r.x + away,
+        Edge::Right => r.right() - away,
+    };
+    (x, r.y + px(BALL_Y, m.scale))
+}
+
+/// 气泡靠在边上时挂件窗口留下的那一块，从窗口左上角算起。
+pub fn pill_rest(m: &Monitor, edge: Edge) -> Rect {
+    let (w, h, keep) = (px(PILL_W, m.scale), px(PILL_H, m.scale), px(PILL_REST_W, m.scale));
+    Rect { x: if edge == Edge::Left { 0 } else { w - keep }, y: 0, w: keep, h }
+}
+
 /// 鼠标在这个范围内就算还在面板上：面板和旁边的 AI 四周留一点余量，并一直延伸到屏幕边缘。
 pub fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
     around(m, edge, pos, shape, 10.0)
@@ -300,13 +351,7 @@ mod tests {
     use super::*;
 
     fn mon(x: i32, y: i32, w: i32, h: i32, scale: f64, primary: bool) -> Monitor {
-        Monitor {
-            full: Rect { x, y, w, h },
-            work: Rect { x, y, w, h: h - px(48.0, scale) },
-            scale,
-            primary,
-            name: [0; 32],
-        }
+        Monitor::new(Rect { x, y, w, h }, Rect { x, y, w, h: h - px(48.0, scale) }, scale, primary, [0; 32])
     }
 
     fn named(mut m: Monitor, name: &str) -> Monitor {
@@ -324,6 +369,7 @@ mod tests {
     fn stays_inside_work_area_on_common_screens() {
         for (w, h, s) in [(1920, 1080, 1.0), (1920, 1080, 1.5), (2560, 1600, 1.75), (1366, 768, 1.0), (3840, 2160, 2.0), (1280, 720, 1.5)] {
             let m = mon(0, 0, w, h, s, true);
+            let s = m.scale;
             for edge in [Edge::Left, Edge::Right] {
                 for pos in [-1.0, 0.0, 0.35, 0.5, 1.0, 2.0] {
                     let l = layout(&m, edge, pos);
@@ -353,26 +399,27 @@ mod tests {
     #[test]
     fn panel_window_touches_the_docked_edge() {
         let m = mon(0, 0, 1920, 1080, 1.25, true);
+        let s = m.scale;
         assert_eq!(layout(&m, Edge::Right, 0.5).window.right(), 1920);
         assert_eq!(layout(&m, Edge::Left, 0.5).window.x, 0);
         // 三种样子都贴着同一条边
         for shape in [Shape::Off, Shape::Side, Shape::Below] {
             let l = layout(&m, Edge::Right, 0.5);
-            assert_eq!(l.shape_area(shape, 1.25).right(), l.window.w);
-            assert_eq!(layout(&m, Edge::Left, 0.5).shape_area(shape, 1.25).x, 0);
+            assert_eq!(l.shape_area(shape, s).right(), l.window.w);
+            assert_eq!(layout(&m, Edge::Left, 0.5).shape_area(shape, s).x, 0);
         }
     }
 
     #[test]
     fn no_room_beside_on_a_narrow_screen() {
         // 竖着放的小屏幕
-        let m = mon(0, 0, 800, 1280, 1.0, true);
+        let m = mon(0, 0, 640, 1280, 1.0, true);
         let l = layout(&m, Edge::Right, 0.4);
         assert_eq!(l.beside, None);
-        assert_eq!(l.shape_area(Shape::Side, 1.0), l.shape_area(Shape::Below, 1.0), "只能放在导航下面");
-        assert_eq!(l.window, grow(l.wide, 20));
+        assert_eq!(l.shape_area(Shape::Side, m.scale), l.shape_area(Shape::Below, m.scale), "只能放在导航下面");
+        assert_eq!(l.window, grow(l.wide, px(20.0, m.scale)));
         // 窄一点的 AI 也行
-        assert_eq!(layout(&mon(0, 0, 900, 1280, 1.0, true), Edge::Right, 0.4).beside.unwrap().w, 438);
+        assert_eq!(layout(&mon(0, 0, 700, 1280, 1.0, true), Edge::Right, 0.4).beside.unwrap().w, 331);
     }
 
     #[test]
@@ -403,9 +450,9 @@ mod tests {
             }
         }
         // 放在屏幕中间偏右，靠右；拖出屏幕外，回到最近的屏幕
-        let (m, e, _) = dock_at(&ms, Rect { x: 1200, y: 300, w: 52, h: 104 }).unwrap();
+        let (m, e, _) = dock_at(&ms, Rect { x: 1200, y: 300, w: 76, h: 108 }).unwrap();
         assert_eq!((m.name().as_str(), e), ("A", Edge::Right));
-        let (m, e, p) = dock_at(&ms, Rect { x: -400, y: 5000, w: 52, h: 104 }).unwrap();
+        let (m, e, p) = dock_at(&ms, Rect { x: -400, y: 5000, w: 76, h: 108 }).unwrap();
         assert_eq!((m.name().as_str(), e, p), ("A", Edge::Left, 1.0));
         assert!(dock_at(&[], ms[0].full).is_none());
     }
@@ -429,10 +476,44 @@ mod tests {
     fn bubble_sits_beside_the_pill_and_inside_the_screen() {
         let m = mon(0, 0, 1920, 1080, 1.25, true);
         for pos in [0.0, 0.4, 1.0] {
-            let (r, p) = (bubble_window(&m, Edge::Right, pos), pill_rect(&m, Edge::Right, pos));
-            assert_eq!(r.right(), p.x);
-            assert!(inside(m.work, r) && r.y <= p.y + p.h / 2 && r.bottom() >= p.y + p.h / 2);
-            assert_eq!(bubble_window(&m, Edge::Left, pos).x, pill_rect(&m, Edge::Left, pos).right());
+            let (r, y) = (bubble_window(&m, Edge::Right, pos), ball(&m, Edge::Right, pos, false).1);
+            let rest = pill_rest(&m, Edge::Right);
+            assert_eq!(r.right(), pill_rect(&m, Edge::Right, pos).x + rest.x);
+            assert!(inside(m.work, r) && r.y <= y && r.bottom() >= y);
+            assert_eq!(bubble_window(&m, Edge::Left, pos).x, pill_rest(&m, Edge::Left).right());
+        }
+    }
+
+    #[test]
+    fn everything_shrinks_to_fit_a_small_screen() {
+        // 14 寸笔记本，1920×1200，系统缩放 150%
+        let laptop = mon(0, 0, 1920, 1200, 1.5, true);
+        assert_eq!(laptop.zoom, 0.8);
+        let share = |m: &Monitor, shape| f64::from(layout(m, Edge::Right, 0.4).body(shape).w) / f64::from(m.full.w);
+        let near = |a: f64, b: f64| (a - b).abs() < 0.006;
+        assert!(near(share(&laptop, Shape::Off), 0.255) && near(share(&laptop, Shape::Side), 0.54) && near(share(&laptop, Shape::Below), 0.3375));
+        // 接上大显示屏，和以前一样大
+        for m in [mon(0, 0, 1920, 1080, 1.0, true), mon(0, 0, 3840, 2160, 2.0, true), mon(0, 0, 2560, 1440, 1.0, true), mon(0, 0, 1080, 1920, 1.0, true)] {
+            assert_eq!((m.zoom, layout(&m, Edge::Right, 0.4).narrow.w), (1.0, px(408.0, m.scale)));
+        }
+        assert_eq!(layout(&mon(0, 0, 1920, 1080, 1.0, true), Edge::Right, 0.4).beside.unwrap().w, 600);
+        // 中等的屏幕在中间，再小也不会缩过头
+        assert_eq!((mon(0, 0, 1536, 864, 1.0, true).zoom, mon(0, 0, 1920, 1080, 1.25, true).zoom), (0.9, 0.9));
+        assert_eq!(mon(0, 0, 1024, 768, 1.0, true).zoom, 0.8);
+    }
+
+    #[test]
+    fn the_ball_hides_a_third_and_floats_out() {
+        let m = mon(0, 0, 1920, 1080, 1.0, true);
+        for (edge, side) in [(Edge::Right, 1920), (Edge::Left, 0)] {
+            let r = pill_rect(&m, edge, 0.4);
+            let (rest, out) = (ball(&m, edge, 0.4, false), ball(&m, edge, 0.4, true));
+            assert_eq!(((side - rest.0).abs(), (side - out.0).abs()), (10, 38));
+            assert!(rest.1 == out.1 && r.contains(out.0, out.1));
+            // 靠在边上时只占露出来的那一截
+            let keep = pill_rest(&m, edge);
+            assert!(inside(Rect { x: 0, y: 0, ..r }, keep) && (keep.w, keep.h) == (48, r.h));
+            assert_eq!(if edge == Edge::Left { keep.x } else { keep.right() }, if edge == Edge::Left { 0 } else { r.w });
         }
     }
 
