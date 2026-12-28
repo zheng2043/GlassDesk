@@ -151,6 +151,8 @@ pub fn run() {
             commands::panel_open,
             commands::panel_opened,
             commands::panel_close,
+            commands::panel_drawn,
+            commands::pill_float,
             commands::panel_hold,
             commands::panel_pin,
             commands::save_exam,

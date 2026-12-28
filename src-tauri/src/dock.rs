@@ -25,8 +25,12 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 use webview2_com::{Microsoft::Web::WebView2::Win32::ICoreWebView2_3, TrySuspendCompletedHandler};
 use windows_core::Interface;
 
-/// 比网页里 180 毫秒的滑出动画略长
-const SLIDE_OUT: Duration = Duration::from_millis(210);
+/// 面板缩回气泡要多久，和网页里的 `SHUT` 一样
+const SHRINK: Duration = Duration::from_millis(340);
+/// 展开时网页最迟这时画好了气泡，挂件一定可以收走了
+const HAND_OVER: Duration = Duration::from_millis(500);
+/// 面板开着时，每隔这么多次检查才看一眼屏幕有没有变，大约一秒
+const SCREEN_EVERY: u32 = 12;
 /// 收起这么久以后才挂起网页内核，避免刚收起又展开时要等它恢复
 const SUSPEND_AFTER: Duration = Duration::from_secs(20);
 /// 停在桌面上这么多秒才弹提醒，切换窗口时一闪而过的桌面不算
@@ -66,6 +70,14 @@ struct Block {
     h: f64,
 }
 
+/// 挂件的圆气泡在哪里：中心离窗口左上角多远，`rest` 是靠在屏幕边时的横坐标
+#[derive(Clone, Copy, Serialize)]
+struct Ball {
+    x: f64,
+    rest: f64,
+    y: f64,
+}
+
 /// 窗口里每一块在哪里，单位是 CSS 像素
 #[derive(Clone, Serialize)]
 pub struct Blocks {
@@ -73,13 +85,17 @@ pub struct Blocks {
     narrow: Block,
     wide: Block,
     beside: Option<Block>,
+    ball: Ball,
 }
 
 impl Blocks {
-    fn new(l: &Layout, scale: f64) -> Blocks {
+    fn new(l: &Layout, m: &Monitor, edge: Edge, pos: f64) -> Blocks {
+        let scale = m.scale;
         let css = |r: Rect| Block { x: f64::from(r.x) / scale, y: f64::from(r.y) / scale, w: f64::from(r.w) / scale, h: f64::from(r.h) / scale };
         let part = |r: Rect| css(l.inside(r));
-        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part) }
+        let ((x, y), (rest, _)) = (geometry::ball(m, edge, pos, true), geometry::ball(m, edge, pos, false));
+        let ball = part(Rect { x, y, w: rest - x, h: 0 });
+        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part), ball: Ball { x: ball.x, rest: ball.x + ball.w, y: ball.y } }
     }
 }
 
@@ -89,6 +105,8 @@ pub struct Opened {
     /// 为空时用纯色背景
     backdrop: Option<Backdrop>,
     blocks: Blocks,
+    /// 从挂件展开时，气泡那时是不是飘在外面；没看见挂件时为空
+    floating: Option<bool>,
 }
 
 #[derive(Clone, Serialize)]
@@ -127,6 +145,12 @@ struct Inner {
     input: (Option<(i32, i32)>, u32),
     /// 还没做完第一次设置
     welcome: bool,
+    /// 开着时检查过多少次
+    ticks: u32,
+    /// 面板现在按哪块地方、哪个大小摆的
+    laid: Option<(Rect, f64)>,
+    /// 三个窗口里的网页现在缩放到多大
+    zoom: f64,
 }
 
 pub struct Dock {
@@ -141,6 +165,8 @@ pub struct Dock {
     motion: AtomicU64,
     /// 正按着挂件，它的位置由拖动决定
     pressed: AtomicBool,
+    /// 气泡飘在外面，挂件的整个窗口都留着
+    floating: AtomicBool,
     hold: AtomicBool,
     pinned: AtomicBool,
     started: Instant,
@@ -171,7 +197,7 @@ fn build_window(app: &AppHandle, label: &str, w: f64, h: f64) -> tauri::Result<W
 
 impl Dock {
     pub fn create(app: &AppHandle) -> tauri::Result<Arc<Dock>> {
-        let pill = build_window(app, "pill", 52.0, 104.0)?;
+        let pill = build_window(app, "pill", 76.0, 108.0)?;
         let panel = build_window(app, "panel", 408.0 + 2.0 * PANEL_MARGIN, 720.0 + 2.0 * PANEL_MARGIN)?;
         let (pill_hwnd, panel_hwnd) = (pill.hwnd()?.0 as isize, panel.hwnd()?.0 as isize);
         win32::never_draw_frame(panel_hwnd);
@@ -200,10 +226,14 @@ impl Dock {
                 way: None,
                 input: (None, 0),
                 welcome: false,
+                ticks: 0,
+                laid: None,
+                zoom: 1.0,
             }),
             wake: Condvar::new(),
             motion: AtomicU64::new(0),
             pressed: AtomicBool::new(false),
+            floating: AtomicBool::new(false),
             hold: AtomicBool::new(false),
             pinned: AtomicBool::new(false),
             started: Instant::now(),
@@ -224,6 +254,21 @@ impl Dock {
         let pos = self.setting("pill_pos").and_then(|v| v.parse().ok()).unwrap_or(0.4);
         let screen = self.setting("pill_monitor");
         geometry::chosen_monitor(&win32::monitors(), edge, screen.as_deref()).map(|m| (m, edge, pos))
+    }
+
+    /// 挂件和面板里的网页跟着屏幕一起缩小，这样网页里的尺寸不用变。
+    fn zoom_to(&self, m: &Monitor) {
+        let was = std::mem::replace(&mut self.lock().zoom, m.zoom);
+        if was != m.zoom {
+            for w in [&self.pill, &self.panel] {
+                let _ = w.set_zoom(m.zoom);
+            }
+        }
+    }
+
+    /// 界面的一个 CSS 像素是几个物理像素，和网页缩放到多大
+    pub fn scale(&self) -> Option<(f64, f64)> {
+        self.place().map(|(m, ..)| (m.scale, m.zoom))
     }
 
     pub fn opened(&self) -> Option<Opened> {
@@ -284,23 +329,47 @@ impl Dock {
         } else {
             self.motion.fetch_add(1, SeqCst);
             self.set_rendering(true);
-            // 先收走挂件和上一次的面板，别把它们也截进背景里
-            win32::hide(self.pill_hwnd);
+            // 别把挂件和上一次的面板也截进背景里。挂件先留在屏幕上，等面板画好一样的气泡再收走，中间不会闪
+            let seen = win32::is_visible(self.pill_hwnd);
+            if seen && !win32::hide_from_capture(self.pill_hwnd, true) {
+                win32::hide(self.pill_hwnd);
+            }
             win32::hide(self.panel_hwnd);
             win32::next_frame();
+            self.zoom_to(&monitor);
             let l = geometry::layout(&monitor, edge, pos);
             let backdrop = self.backdrop(&l);
             let shape = self.lock().shape;
             win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, monitor.scale)));
-            win32::place(self.panel_hwnd, l.window, true);
-            let opened = Opened { section: section.map(Into::into), backdrop, blocks: Blocks::new(&l, monitor.scale) };
-            self.lock().opened = Some(opened.clone());
+            win32::place_exactly(self.panel_hwnd, l.window);
+            let floating = seen.then(|| self.floating.load(SeqCst));
+            let opened = Opened { section: section.map(Into::into), backdrop, blocks: Blocks::new(&l, &monitor, edge, pos), floating };
+            {
+                let mut s = self.lock();
+                s.opened = Some(opened.clone());
+                s.laid = Some((l.window, monitor.scale));
+            }
             let _ = self.panel.emit_to("panel", "panel-opened", opened);
+            let (dock, turn) = (self.clone(), self.motion.load(SeqCst));
+            thread::spawn(move || {
+                thread::sleep(HAND_OVER);
+                if dock.motion.load(SeqCst) == turn {
+                    dock.put_pill_away();
+                }
+            });
         }
         if by == OpenedBy::Focus {
             win32::focus(self.panel_hwnd);
         }
         self.wake.notify_all();
+    }
+
+    /// 面板里已经画好了一样的气泡，挂件可以收走了。
+    pub fn put_pill_away(&self) {
+        if self.is_open() {
+            win32::hide(self.pill_hwnd);
+            win32::hide_from_capture(self.pill_hwnd, false);
+        }
     }
 
     pub fn close(self: &Arc<Self>) {
@@ -317,13 +386,17 @@ impl Dock {
         crate::ai::hide(&self.app);
         self.hold.store(false, SeqCst);
         let _ = self.panel.emit_to("panel", "panel-closed", ());
+        // 面板会缩成飘在外面的气泡，挂件从那里接着靠到边上
+        self.floating.store(true, SeqCst);
+        let _ = self.pill.emit_to("pill", "pill-out", ());
         let turn = self.motion.fetch_add(1, SeqCst) + 1;
         let dock = self.clone();
         thread::spawn(move || {
-            thread::sleep(SLIDE_OUT);
+            thread::sleep(SHRINK);
             if dock.motion.load(SeqCst) == turn {
-                win32::hide(dock.panel_hwnd);
                 dock.show_pill();
+                win32::hide(dock.panel_hwnd);
+                dock.settle_pill();
             }
         });
     }
@@ -415,6 +488,25 @@ impl Dock {
         self.pinned.store(on, SeqCst);
     }
 
+    /// 鼠标不在上面了，气泡靠回屏幕边上。
+    fn settle_pill(&self) {
+        let over = win32::window_rect(self.pill_hwnd).zip(win32::cursor_pos()).is_some_and(|(r, (x, y))| r.contains(x, y));
+        if !over && win32::is_visible(self.pill_hwnd) && self.floating.load(SeqCst) && !self.pressed.load(SeqCst) {
+            let _ = self.pill.emit_to("pill", "pill-dock", ());
+        }
+    }
+
+    /// 气泡要飘出来时先留出整个窗口；靠回去以后只留露在外面的那一截，别处点得到后面。
+    pub fn float_pill(&self, on: bool) {
+        self.floating.store(on, SeqCst);
+        self.trim_pill();
+    }
+
+    fn trim_pill(&self) {
+        let rest = self.place().filter(|_| !self.floating.load(SeqCst)).map(|(m, edge, _)| geometry::pill_rest(&m, edge));
+        win32::keep_only(self.pill_hwnd, rest);
+    }
+
     /// 在挂件上按下鼠标后调用，直到松开才返回。没怎么动就是点击，展开面板；动了就是拖动，挂件跟着走。
     pub fn press(self: &Arc<Self>, section: Option<&str>) {
         if self.is_open() || self.pressed.swap(true, SeqCst) {
@@ -463,6 +555,8 @@ impl Dock {
         thread::sleep(Duration::from_millis(60));
         self.lock().pill = Some(to);
         win32::place(self.pill_hwnd, to, true);
+        self.zoom_to(&m);
+        self.trim_pill();
     }
 
     /// 停靠位置改变后重新摆放。
@@ -478,10 +572,12 @@ impl Dock {
         };
         if let Some(shape) = open {
             let l = geometry::layout(&m, edge, pos);
+            self.zoom_to(&m);
             win32::keep_only(self.panel_hwnd, None);
-            win32::place(self.panel_hwnd, l.window, true);
+            win32::place_exactly(self.panel_hwnd, l.window);
             win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, m.scale)));
-            let _ = self.panel.emit_to("panel", "panel-blocks", Blocks::new(&l, m.scale));
+            self.lock().laid = Some((l.window, m.scale));
+            let _ = self.panel.emit_to("panel", "panel-blocks", Blocks::new(&l, &m, edge, pos));
             self.refresh_backdrop();
         } else {
             self.show_pill();
@@ -510,7 +606,10 @@ impl Dock {
         s.pill = Some(rect);
         // 摆放窗口要等主线程处理消息，拿着锁会互相等死
         drop(s);
-        win32::place(self.pill_hwnd, rect, true);
+        self.zoom_to(&m);
+        win32::hide_from_capture(self.pill_hwnd, false);
+        win32::place_exactly(self.pill_hwnd, rect);
+        self.trim_pill();
     }
 
     /// 面板看不见时让网页内核停止绘制，再过一会儿整个挂起，把内存还给系统。
@@ -578,11 +677,28 @@ impl Dock {
         };
         if close || win32::fullscreen() == Fullscreen::Exclusive {
             self.close();
+        } else if self.screen_changed() {
+            self.relayout();
         } else if moved_behind {
             // 固定面板后切换了别的窗口，等它显示出来再更新玻璃背后的画面
             thread::sleep(Duration::from_millis(250));
             self.refresh_backdrop();
         }
+    }
+
+    /// 面板开着时接上或拔掉显示屏、改了缩放比例：大小和位置要重新算。
+    fn screen_changed(&self) -> bool {
+        {
+            let mut s = self.lock();
+            s.ticks = s.ticks.wrapping_add(1);
+            if s.ticks % SCREEN_EVERY != 0 {
+                return false;
+            }
+        }
+        let Some((m, edge, pos)) = self.place() else { return false };
+        let now = Some((geometry::layout(&m, edge, pos).window, m.scale));
+        let laid = self.lock().laid;
+        laid.is_some() && laid != now
     }
 
     fn watch_closed(self: &Arc<Self>) {
@@ -606,6 +722,9 @@ impl Dock {
             }
         } else if (changed || moved) && !win32::is_visible(self.panel_hwnd) {
             self.show_pill();
+        }
+        if fullscreen == Fullscreen::No {
+            self.settle_pill();
         }
         if suspend {
             self.set_rendering(false);
@@ -656,7 +775,8 @@ impl Dock {
         };
         let area = geometry::bubble_window(&m, edge, pos);
         let backdrop = self.glass(area);
-        win32::place(hwnd, area, true);
+        let _ = window.set_zoom(m.zoom);
+        win32::place_exactly(hwnd, area);
         let now = chrono::Local::now().naive_local();
         self.lock().last_bubble = Some(now);
         if let Some(id) = exam.id {

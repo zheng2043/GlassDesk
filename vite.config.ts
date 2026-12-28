@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: { port: 1420, strictPort: true, watch: { ignored: ['**/src-tauri/**'] } },
-  build: { target: 'chrome111' },
+  // 字体单独放一个文件：界面的安全规则不让用写在代码里的字体
+  build: { target: 'chrome111', assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined) },
   test: { include: ['src/**/*.test.ts'] },
 })

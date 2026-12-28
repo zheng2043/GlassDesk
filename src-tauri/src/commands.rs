@@ -287,6 +287,17 @@ pub fn panel_opened(dock: State<Arc<Dock>>) -> Option<Opened> {
     dock.opened()
 }
 
+/// 面板里画好了和挂件一样的气泡
+#[tauri::command]
+pub fn panel_drawn(dock: State<Arc<Dock>>) {
+    dock.put_pill_away();
+}
+
+#[tauri::command]
+pub fn pill_float(dock: State<Arc<Dock>>, on: bool) {
+    dock.float_pill(on);
+}
+
 #[tauri::command]
 pub fn panel_close(dock: State<Arc<Dock>>) {
     dock.close();

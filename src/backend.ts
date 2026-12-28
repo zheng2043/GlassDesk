@@ -206,11 +206,15 @@ export interface Blocks {
   wide: Block
   /** 旁边的 AI；屏幕太窄放不下时为空 */
   beside: Block | null
+  /** 挂件的圆气泡的中心，`rest` 是靠在屏幕边时的横坐标 */
+  ball: { x: number; rest: number; y: number }
 }
 export interface Opened {
   section: string | null
   backdrop: Backdrop | null
   blocks: Blocks
+  /** 从挂件展开时，气泡那时是不是飘在外面；没看见挂件时为空 */
+  floating: boolean | null
 }
 export interface Bubble {
   exam: Exam
@@ -425,6 +429,14 @@ export interface Backend {
   /** 停靠的位置变了 */
   onBlocks(f: (b: Blocks) => void): () => void
   onClosed(f: () => void): () => void
+  /** 展开时面板里画好了和挂件一样的气泡，挂件可以收走了 */
+  drawn(): Promise<void>
+  /** 气泡要飘出来，或者已经靠回去了 */
+  float(on: boolean): void
+  /** 面板正缩成飘在外面的气泡 */
+  onPillOut(f: () => void): () => void
+  /** 鼠标不在上面了，靠回屏幕边上 */
+  onPillDock(f: () => void): () => void
   onAi(f: (e: AiReport) => void): () => void
   onFileDrag(f: (e: FileDrag) => void): () => void
 }
@@ -556,6 +568,10 @@ const tauri = (): Backend => ({
   onBackdrop: (f) => on('panel-backdrop', f),
   onBlocks: (f) => on('panel-blocks', f),
   onClosed: (f) => on('panel-closed', f),
+  drawn: () => invoke('panel_drawn'),
+  float: (on) => void invoke('pill_float', { on }),
+  onPillOut: (f) => on('pill-out', f),
+  onPillDock: (f) => on('pill-dock', f),
   onFileDrag: (f) => {
     let paths: string[] = []
     const stop = getCurrentWebview().onDragDropEvent(({ payload: p }) => {

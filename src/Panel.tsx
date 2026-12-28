@@ -2,11 +2,14 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { backend, useAppState, useNow, type Backdrop, type Blocks, type Opened } from './backend'
 import { ExamStrip } from './ExamStrip'
 import { MemoStrip } from './MemoStrip'
+import { Rail } from './Rail'
 import { glassStyle, gooStyle, prefersDark } from './glass'
 import { Goo } from './Goo'
-import { Book, Chat, Check, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin, Plus } from './icons'
+import { Book, Chat, Check, Chevron, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin, Plus } from './icons'
 import { chosen, inEdge } from './ai'
+import { Ball, lookOf } from './Ball'
 import { draggingOut } from './drop'
+import { useEntrance, type Opening } from './entrance'
 import { Ai } from './pages/Ai'
 import { Assignments } from './pages/Assignments'
 import { Exams } from './pages/Exams'
@@ -14,7 +17,7 @@ import { Games } from './pages/Games'
 import { Life } from './pages/Life'
 import { NewSem } from './pages/NewSem'
 import { SchoolPage } from './pages/SchoolPage'
-import { Settings } from './pages/Settings'
+import { Settings, startAt } from './pages/Settings'
 import { Study } from './pages/Study'
 import { Todo } from './pages/Todo'
 import { Welcome } from './pages/Welcome'
@@ -37,8 +40,6 @@ const isTab = (s: string | null): s is Tab => NAV.some((n) => n.id === s)
 const isPage = (s: string | null): s is Page => s === 'settings' || s === 'exams' || s === 'sem' || s === 'school' || isTab(s)
 const isField = (t: EventTarget | null) => t instanceof HTMLTextAreaElement || (t instanceof HTMLInputElement && !['range', 'checkbox'].includes(t.type))
 
-/** 和面板滑出的动画一样长 */
-const SLIDE = 320
 const systemDark = matchMedia('(prefers-color-scheme: dark)')
 
 export function Panel() {
@@ -46,24 +47,23 @@ export function Panel() {
   const state = useAppState(now)
   const [page, setPage] = useState<Page>('study')
   const [pinned, setPinned] = useState(false)
-  const [open, setOpen] = useState(false)
+  const [opening, setOpening] = useState<Opening>({ turn: 0, open: false, floating: null })
+  const { open } = opening
   const [backdrop, setBackdrop] = useState<Backdrop | null>(null)
   const [dark, setDark] = useState(systemDark.matches)
   const [blocks, setBlocks] = useState<Blocks | null>(null)
-  /** 滑出来停稳了 */
-  const [rested, setRested] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const slot = useRef<HTMLDivElement>(null)
   const beside = useRef<HTMLDivElement>(null)
-  const parts = useMemo(() => ({ stage, panel, slot, ai: beside }), [])
+  /** 去设置之前在哪一页，导航缩成的按钮上画的也是它 */
+  const last = useRef<Tab>('study')
+  const door = useRef<HTMLDivElement>(null)
+  const bits = useRef<SVGGElement>(null)
+  const parts = useMemo(() => ({ stage, panel, slot, ai: beside, door, bits }), [])
   const left = state?.settings.edge === 'left'
-  const { at, moving, go } = useShape(blocks, left, open, parts, `${!!state} ${state?.settings.onboarded} ${page}`)
-  useEffect(() => {
-    if (!open) return setRested(false)
-    const t = setTimeout(() => setRested(true), SLIDE)
-    return () => clearTimeout(t)
-  }, [open])
+  const { at, moving, go, paint } = useShape(blocks, left, open, parts, `${!!state} ${state?.settings.onboarded} ${page}`)
+  const rested = useEntrance(opening, blocks, left, at, parts, paint, !!state)
 
   /** 打开一页。AI 占着导航下面时，让它到旁边去；旁边放不下就收起来 */
   const visit = (to: Page) => {
@@ -72,8 +72,10 @@ export function Panel() {
   }
   /** 点导航。AI 在旁边时再点一下现在这一页，页面收起，AI 回到导航下面 */
   const select = (to: Tab) => (at === 'side' && to === page ? go('below') : visit(to))
-  const live = useRef({ visit, at, open })
-  live.current = { visit, at, open }
+  /** 点导航缩成的按钮：导航回来，AI 到旁边去；从设置里就回到刚才那一页 */
+  const back = () => visit(page === 'settings' ? last.current : page)
+  const live = useRef({ visit, back, at, open })
+  live.current = { visit, back, at, open }
 
   useEffect(() => {
     const goto = (section: string | null, jump: boolean) => {
@@ -84,7 +86,7 @@ export function Panel() {
     const show = (e: Opened) => {
       setBackdrop(e.backdrop)
       setBlocks(e.blocks)
-      setOpen(true)
+      setOpening((o) => ({ turn: o.turn + 1, open: true, floating: e.floating }))
       goto(e.section, true)
     }
     const stops = [
@@ -93,15 +95,17 @@ export function Panel() {
       backend.onBackdrop(setBackdrop),
       backend.onBlocks(setBlocks),
       backend.onClosed(() => {
-        setOpen(false)
+        setOpening((o) => ({ ...o, open: false }))
         // 收起后别留着输入框的焦点，否则下次展开会以为还在输入
         ;(document.activeElement as HTMLElement | null)?.blur()
       }),
       // 考试和设置页接不了文件。拖着文件经过导航时，可以在它们之间切换
       backend.onFileDrag((e) => {
         if (e.type !== 'over' || draggingOut()) return
-        const tab = document.elementFromPoint(e.x, e.y)?.closest<HTMLElement>('[data-tab]')?.dataset.tab
-        if (isTab(tab ?? null)) live.current.visit(tab as Tab)
+        const under = document.elementFromPoint(e.x, e.y)
+        const tab = under?.closest<HTMLElement>('[data-tab]')?.dataset.tab
+        if (under?.closest('.mini-nav')) live.current.back()
+        else if (isTab(tab ?? null)) live.current.visit(tab as Tab)
         else if (live.current.at !== 'below') setPage((p) => (isTab(p) ? p : 'study'))
       }),
     ]
@@ -153,83 +157,103 @@ export function Panel() {
   const below = at === 'below'
   const gone = below && !moving
   const showing = open && !below
+  if (isTab(page)) last.current = page
+  const mini = below || page === 'settings'
+  const Last = NAV.find((n) => n.id === last.current)!.Icon
 
   return (
-    <div className="stage" ref={stage} data-open={open || undefined} data-moving={moving || undefined} data-hints={state.settings.hints} style={gooStyle(backdrop, isDark, clarity) as CSSProperties}>
-      <Goo solid={!backdrop} />
-      <main className="panel" ref={panel} style={glassStyle(backdrop, isDark, clarity, below ? backdrop?.wide ?? backdrop : backdrop) as CSSProperties}>
-        <div className="glass" data-solid={!backdrop || undefined} aria-hidden>
-          <div className="glass-view" />
-          <div className="glass-lens" />
-          <div className="glass-veil" />
-        </div>
-        <Header phase={phase} now={now}>
-          <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，鼠标移开也不收起'} onClick={togglePin}>
-            <Pin />
-          </button>
-          {!welcome && (
-            <button className="round" aria-pressed={at !== 'off'} title="AI 对话" onClick={openAi}>
-              <Chat />
+    <>
+      <div className="stage" ref={stage} data-gone="" data-moving={moving || undefined} data-hints={state.settings.hints} style={gooStyle(backdrop, isDark, clarity) as CSSProperties}>
+        <Goo solid={!backdrop} />
+        <main className="panel" ref={panel} style={glassStyle(backdrop, isDark, clarity, below ? backdrop?.wide ?? backdrop : backdrop) as CSSProperties}>
+          <div className="glass" data-solid={!backdrop || undefined} aria-hidden>
+            <div className="glass-view" />
+            <div className="glass-lens" />
+            <div className="glass-veil" />
+          </div>
+          <Header phase={phase} now={now}>
+            <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，鼠标移开也不收起'} onClick={togglePin}>
+              <Pin />
             </button>
-          )}
-          {!welcome && (
-            <button className="round" aria-pressed={page === 'settings' && !below} title="设置" onClick={() => visit(page === 'settings' && !below ? 'study' : 'settings')}>
-              <Gear />
-            </button>
-          )}
-          <button className="round" title="收起" onClick={backend.closePanel}>
-            <Collapse style={left ? { transform: 'scaleX(-1)' } : undefined} />
-          </button>
-        </Header>
-        {welcome ? (
-          <Welcome state={state} onDone={() => setPage('study')} />
-        ) : (
-          <>
-            {phase.kind === 'over' && page !== 'sem' && (
-              <button className="primary new-sem" onClick={() => visit('sem')}>
-                <Plus width={18} height={18} />
-                添加新学期
+            {!welcome && (
+              <button className="round" aria-pressed={at !== 'off'} title="AI 对话" onClick={openAi}>
+                <Chat />
               </button>
             )}
-            <MemoStrip memos={state.memos} now={now} open={open} onOpen={() => visit('exams')} />
-            <ExamStrip exams={state.exams} now={now} open={open} holiday={holiday} onOpen={() => visit('exams')} />
-            <SpotlightNav items={NAV} active={isTab(page) && !below ? page : null} onSelect={select} />
-            <div className="slot" ref={slot}>
-              <div className="page" key={page} hidden={gone}>
-                {page === 'study' ? (
-                  <Study state={state} open={showing} phase={phase} onAdd={() => setPage('sem')} onExams={() => setPage('exams')} onSchool={() => setPage('school')} />
-                ) : page === 'todo' ? (
-                  <Todo state={state} open={showing} />
-                ) : page === 'settings' ? (
-                  <Settings state={state} onAi={() => go('side')} onSem={() => setPage('sem')} onSchool={() => setPage('school')} onSetup={() => setPage('setup')} />
-                ) : page === 'setup' ? (
-                  <Welcome state={state} onDone={() => setPage('study')} />
-                ) : page === 'sem' ? (
-                  <NewSem state={state} onDone={() => setPage('study')} onBack={() => setPage('study')} />
-                ) : page === 'school' ? (
-                  <SchoolPage state={state} onDone={() => setPage('study')} />
-                ) : page === 'exams' ? (
-                  <Exams exams={state.exams} memos={state.memos} known={state.courses} now={now} holiday={holiday} />
-                ) : page === 'assignments' ? (
-                  <Assignments state={state} now={now} open={showing} />
-                ) : page === 'workspace' ? (
-                  <Workspace state={state} open={showing} />
-                ) : page === 'life' ? (
-                  <Life state={state} open={showing} />
-                ) : (
-                  <Games state={state} open={showing} />
-                )}
+            {!welcome && (
+              <button className="round" aria-pressed={page === 'settings' && !below} title="设置" onClick={() => visit(page === 'settings' && !below ? last.current : 'settings')}>
+                <Gear />
+              </button>
+            )}
+            <button className="round" title="收起" onClick={backend.closePanel}>
+              <Collapse style={left ? { transform: 'scaleX(-1)' } : undefined} />
+            </button>
+          </Header>
+          {welcome ? (
+            <Welcome state={state} onDone={() => setPage('study')} />
+          ) : (
+            <>
+              {phase.kind === 'over' && page !== 'sem' && (
+                <button className="primary new-sem" onClick={() => visit('sem')}>
+                  <Plus width={18} height={18} />
+                  添加新学期
+                </button>
+              )}
+              <MemoStrip memos={state.memos} now={now} open={open} onOpen={() => visit('exams')} />
+              <Rail
+                mini={mini}
+                strip={<ExamStrip exams={state.exams} now={now} open={open} holiday={holiday} onOpen={() => visit('exams')} />}
+                nav={<SpotlightNav items={NAV} active={isTab(page) ? page : last.current} onSelect={select} />}
+                button={
+                  <button className="mini-nav" title="展开导航" onClick={back}>
+                    <Last width={19} height={19} />
+                    <Chevron width={11} height={11} />
+                  </button>
+                }
+              />
+              <div className="slot" ref={slot}>
+                <div className="page" key={page} hidden={gone} data-page={page}>
+                  {page === 'study' ? (
+                    <Study state={state} open={showing} phase={phase} onAdd={() => setPage('sem')} onExams={() => setPage('exams')} onSchool={() => setPage('school')} />
+                  ) : page === 'todo' ? (
+                    <Todo state={state} open={showing} />
+                  ) : page === 'settings' ? (
+                    <Settings state={state} onAi={() => go('side')} onSem={() => setPage('sem')} onSchool={() => setPage('school')} onSetup={() => setPage('setup')} />
+                  ) : page === 'setup' ? (
+                    <Welcome state={state} onDone={() => setPage('study')} />
+                  ) : page === 'sem' ? (
+                    <NewSem state={state} onDone={() => setPage('study')} onBack={() => setPage('study')} />
+                  ) : page === 'school' ? (
+                    <SchoolPage state={state} onDone={() => setPage('study')} />
+                  ) : page === 'exams' ? (
+                    <Exams exams={state.exams} memos={state.memos} known={state.courses} now={now} holiday={holiday} />
+                  ) : page === 'assignments' ? (
+                    <Assignments state={state} now={now} open={showing} />
+                  ) : page === 'workspace' ? (
+                    <Workspace state={state} open={showing} />
+                  ) : page === 'life' ? (
+                    <Life state={state} open={showing} />
+                  ) : (
+                    <Games state={state} open={showing} />
+                  )}
+                </div>
               </div>
-            </div>
-          </>
+            </>
+          )}
+        </main>
+        {(at !== 'off' || moving) && (
+          <div className="beside" ref={beside}>
+            <Ai state={state} still={rested && !moving} place={`${at} ${JSON.stringify(blocks)}`} onSettings={() => (startAt('ai'), visit('settings'))} />
+          </div>
         )}
-      </main>
-      {(at !== 'off' || moving) && (
-        <div className="beside" ref={beside}>
-          <Ai state={state} still={rested && !moving} place={`${at} ${JSON.stringify(blocks)}`} onSettings={() => visit('settings')} />
-        </div>
-      )}
-    </div>
+      </div>
+      <div className="door" ref={door} aria-hidden>
+        <Ball look={lookOf(state, now)} left={left} />
+      </div>
+      <svg className="door-bits" aria-hidden>
+        <g ref={bits} />
+      </svg>
+    </>
   )
 }
 

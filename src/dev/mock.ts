@@ -140,6 +140,7 @@ export function mock(): Backend {
   Object.assign(window, { section: (s: string) => sections.forEach((f) => f(s)) })
   const opened = new Set<(e: Opened) => void>()
   const placed = new Set<(e: Blocks) => void>()
+  const [outs, docks] = [new Set<() => void>(), new Set<() => void>()]
   const change = () => listeners.forEach((f) => f())
   const log = (...a: unknown[]) => ((window as unknown as { calls: unknown[] }).calls ??= []).push(a)
   document.documentElement.classList.add('preview')
@@ -149,9 +150,11 @@ export function mock(): Backend {
     const tall = (max: number) => (q.has('real') ? Math.min(max, vh - 40) : vh - 40)
     const fit = (w: number, h: number): Block => ({ x: left ? 20 : vw - 20 - w, y: (vh - h) / 2, w, h })
     const narrow = fit(Math.min(408, vw - 40), tall(720))
-    const room = Math.min(600, vw - 40 - narrow.w - 14)
+    // `&small` 和 14 寸笔记本上一样窄
+    const small = q.has('small')
+    const room = Math.min(small ? 440 : 600, vw - 40 - narrow.w - 14)
     const beside = room < 380 ? null : { ...narrow, x: left ? narrow.x + narrow.w + 14 : narrow.x - 14 - room, w: room }
-    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide: fit(Math.min(580, vw - 40), tall(940)), beside }
+    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide: fit(Math.min(small ? 540 : 580, vw - 40), tall(940)), beside, ball: left ? { x: 38, rest: 9.7, y: 330 } : { x: vw - 38, rest: vw - 9.7, y: 330 } }
   }
   const backdrop = (): Backdrop | null => {
     if (q.get('glass') === 'solid' || state.settings.glass === 'solid') return null
@@ -179,8 +182,8 @@ export function mock(): Backend {
     return { image: c.toDataURL(), ...light(narrow), wide: light(wide), beside: beside && light(beside) }
   }
   paintWall(q.get('wall') ?? 'ink')
-  const show = () => ({ section: q.get('page'), backdrop: backdrop(), blocks: blocks() })
-  Object.assign(window, { openPanel: () => opened.forEach((f) => f(show())), closePanel: () => closed.forEach((f) => f()) })
+  const show = () => ({ section: q.get('page'), backdrop: backdrop(), blocks: blocks(), floating: q.has('float') ? true : q.has('ball') ? false : null })
+  Object.assign(window, { openPanel: () => opened.forEach((f) => f(show())), closePanel: () => closed.forEach((f) => f()), pillOut: () => outs.forEach((f) => f()), pillDock: () => docks.forEach((f) => f()) })
   return {
     view: (q.get('view') as Backend['view']) ?? 'panel',
     state: async () => structuredClone(state),
@@ -521,6 +524,10 @@ export function mock(): Backend {
     onBackdrop: () => () => {},
     onBlocks: (f) => (placed.add(f), () => placed.delete(f)),
     onClosed: (f) => (closed.add(f), () => closed.delete(f)),
+    drawn: async () => void log('drawn'),
+    float: (on) => log('float', on),
+    onPillOut: (f) => (outs.add(f), () => outs.delete(f)),
+    onPillDock: (f) => (docks.add(f), () => docks.delete(f)),
     onFileDrag: (f) => (drags.add(f), () => drags.delete(f)),
   }
 }
