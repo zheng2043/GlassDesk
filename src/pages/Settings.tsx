@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { AIS, chosen, inEdge } from '../ai'
 import { backend, type AppState, type Sem } from '../backend'
-import { Folder } from '../icons'
+import { Bell, Calendar, Chat, Folder, Gear } from '../icons'
 import { activeSem } from '../school'
 import { FolderButton, type FolderSetting } from './FolderButton'
 import { ShortcutRow } from './ShortcutRow'
@@ -9,47 +9,113 @@ import { BLANK_PLAN, PlanForm } from './PlanForm'
 
 const SHORTCUT_LABELS = { toggle: '展开或收起面板', study: '打开学习', games: '打开游戏', claude: '打开或收起 AI 对话' }
 
+type Cat = 'folder' | 'exam' | 'remind' | 'ai' | 'system'
+const CATS: { id: Cat; name: string; Icon: typeof Folder }[] = [
+  { id: 'folder', name: '文件夹', Icon: Folder },
+  { id: 'exam', name: '考试', Icon: Calendar },
+  { id: 'remind', name: '提醒', Icon: Bell },
+  { id: 'ai', name: 'AI', Icon: Chat },
+  { id: 'system', name: '系统', Icon: Gear },
+]
+/** 换到别的页再回来时，仍停在同一类 */
+let lastCat: Cat = 'folder'
+/** 下次打开设置时停在这一类 */
+export const startAt = (cat: Cat) => void (lastCat = cat)
+
+/** 左边是分类，右边只有这一类，也只在这一类里滚动。 */
 export function Settings({ state, onAi, onSem, onSchool, onSetup }: { state: AppState; onAi: () => void; onSem: () => void; onSchool: () => void; onSetup: () => void }) {
+  const [cat, setCat] = useState(lastCat)
+  const pick = (id: Cat) => {
+    startAt(id)
+    setCat(id)
+  }
+  return (
+    <div className="cfg">
+      <nav className="cfg-list" aria-label="设置分类">
+        {CATS.map(({ id, name, Icon }) => (
+          <button key={id} aria-current={cat === id || undefined} onClick={() => pick(id)}>
+            <Icon width={19} height={19} />
+            <span>{name}</span>
+          </button>
+        ))}
+      </nav>
+      <div className="cfg-page" key={cat}>
+        {cat === 'folder' ? (
+          <Folders state={state} onSchool={onSchool} onSetup={onSetup} />
+        ) : cat === 'exam' ? (
+          <ExamSetup state={state} onSem={onSem} />
+        ) : cat === 'remind' ? (
+          <Notifications exam={state.settings.notify_exam ?? '7d,1d,2h'} assignment={state.settings.notify_assignment ?? '7d,1d'} memo={state.settings.notify_memo ?? '1d,2h'} />
+        ) : cat === 'ai' ? (
+          <AiSetup state={state} onAi={onAi} />
+        ) : (
+          <System state={state} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Folders({ state, onSchool, onSetup }: { state: AppState; onSchool: () => void; onSetup: () => void }) {
   const sem = activeSem(state) ?? state.sem
   /** 第一次打开时全跳过了，一个文件夹都还没选 */
   const bare = !state.school && !sem?.folder && !state.settings.games_root && !state.settings.workspace_root
-  const get = (key: string, fallback: string) => state.settings[key] ?? fallback
   return (
-    <div className="grid gap-5 pb-4">
-      <Group title="文件夹">
-        {bare && (
+    <Group title="文件夹">
+      {bare && (
+        <div className="row">
+          <span className="dim min-w-0 !shrink text-[12.5px]">还没有选文件夹</span>
+          <button className="chip" onClick={onSetup}>帮我建好</button>
+        </div>
+      )}
+      {state.school ? (
+        <div className="row">
+          <span>学校</span>
+          <button className="folder" title={state.school.root} onClick={onSchool}>
+            <Folder width={18} height={18} />
+            <span>{state.school.root.split(/[\\/]/).filter(Boolean).pop()}{sem?.year ? ` · ${sem.label}` : ''}</span>
+          </button>
+        </div>
+      ) : (
+        <>
+          <FolderRow state={state} setting="study_root" label="学习" />
           <div className="row">
-            <span className="dim min-w-0 !shrink text-[12.5px]">还没有选文件夹</span>
-            <button className="chip" onClick={onSetup}>帮我建好</button>
+            <span className="dim min-w-0 !shrink text-[12.5px]">每个新学期自己换文件夹</span>
+            <button className="chip" onClick={onSchool}>按学年管理</button>
           </div>
-        )}
-        {state.school ? (
-          <div className="row">
-            <span>学校</span>
-            <button className="folder" title={state.school.root} onClick={onSchool}>
-              <Folder width={18} height={18} />
-              <span>{state.school.root.split(/[\\/]/).filter(Boolean).pop()}{sem?.year ? ` · ${sem.label}` : ''}</span>
-            </button>
-          </div>
-        ) : (
-          <>
-            <FolderRow state={state} setting="study_root" label="学习" />
-            <div className="row">
-              <span className="dim min-w-0 !shrink text-[12.5px]">每个新学期自己换文件夹</span>
-              <button className="chip" onClick={onSchool}>按学年管理</button>
-            </div>
-          </>
-        )}
-        <FolderRow state={state} setting="games_root" label="游戏" />
-        <FolderRow state={state} setting="workspace_root" label="工作台" />
-        <FolderRow state={state} setting="life_root" label="生活" />
-      </Group>
+        </>
+      )}
+      <FolderRow state={state} setting="games_root" label="游戏" />
+      <FolderRow state={state} setting="workspace_root" label="工作台" />
+      <FolderRow state={state} setting="life_root" label="生活" />
+    </Group>
+  )
+}
+
+/** 学期时间、假期，和切回桌面时的考试气泡 */
+function ExamSetup({ state, onSem }: { state: AppState; onSem: () => void }) {
+  return (
+    <>
       {state.sem && <TermSettings key={state.sem.id} title={state.active === null ? '上个学期' : '本学期'} sem={state.sem} />}
       {state.next ? (
         <TermSettings key={state.next.id} title="下个学期" sem={state.next} onRemove={() => void backend.semCancel()} />
       ) : (
         <button className="secondary !flex-none" onClick={onSem}>添加新学期</button>
       )}
+      <Group title="考试气泡" note="每场考试一天最多一次，全屏时不弹。">
+        <label className="row">
+          <span>切回桌面时弹出考试提醒</span>
+          <input type="checkbox" className="switch" checked={(state.settings.bubble ?? 'on') === 'on'} onChange={(e) => void backend.set('bubble', e.target.checked ? 'on' : 'off')} />
+        </label>
+      </Group>
+    </>
+  )
+}
+
+function System({ state }: { state: AppState }) {
+  const get = (key: string, fallback: string) => state.settings[key] ?? fallback
+  return (
+    <>
       <Group title="外观与停靠" note={get('glass', 'auto') === 'auto' ? '主题选自动时，亮的桌面配浅色玻璃，暗的配深色玻璃，这样最通透。' : undefined}>
         <Choice label="停靠在" value={get('edge', 'right')} options={{ left: '左侧', right: '右侧' }} onChange={(v) => backend.set('edge', v)} />
         <Slider label="挂件高度" setting="pill_pos" value={Number(get('pill_pos', '0.4'))} />
@@ -61,14 +127,6 @@ export function Settings({ state, onAi, onSem, onSchool, onSetup }: { state: App
           <input type="checkbox" className="switch" checked={get('hints', 'on') === 'on'} onChange={(e) => void backend.set('hints', e.target.checked ? 'on' : 'off')} />
         </label>
       </Group>
-      <Group title="提醒" note="每场考试一天最多一次，全屏时不弹。">
-        <label className="row">
-          <span>切回桌面时弹出考试提醒</span>
-          <input type="checkbox" className="switch" checked={get('bubble', 'on') === 'on'} onChange={(e) => void backend.set('bubble', e.target.checked ? 'on' : 'off')} />
-        </label>
-      </Group>
-      <Notifications exam={get('notify_exam', '7d,1d,2h')} assignment={get('notify_assignment', '7d,1d')} memo={get('notify_memo', '1d,2h')} />
-      <AiSetup state={state} onAi={onAi} />
       <Group title="快捷键">
         {state.shortcuts.map((s) => (
           <ShortcutRow key={s.id} label={SHORTCUT_LABELS[s.id]} shortcut={s} />
@@ -81,7 +139,7 @@ export function Settings({ state, onAi, onSem, onSchool, onSetup }: { state: App
         </label>
       </Group>
       <p className="note pt-0 text-center">GlassDesk {state.version}</p>
-    </div>
+    </>
   )
 }
 

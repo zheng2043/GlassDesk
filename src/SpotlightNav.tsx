@@ -45,7 +45,7 @@ export function SpotlightNav<T extends string>(props: { items: NavItem<T>[]; act
     if (l.frame) return
     l.last = performance.now()
     const step = (now: number) => {
-      const dt = Math.min(now - l.last, 40)
+      const dt = Math.min(Math.max(0, now - l.last), 40)
       l.last = now
       // 按时间衰减，60Hz 和 144Hz 屏幕上手感一致
       l.x += (l.toX - l.x) * (1 - Math.exp(-dt / 55))
@@ -65,6 +65,18 @@ export function SpotlightNav<T extends string>(props: { items: NavItem<T>[]; act
   }
 
   useEffect(rest, [active])
+  // 导航缩小、展开时，光直接跟住选中的一项
+  useEffect(() => {
+    const see = new ResizeObserver(() => {
+      const el = bar.current?.querySelector<HTMLElement>('[aria-selected=true]')
+      if (!el) return
+      const x = el.offsetLeft + el.offsetWidth / 2
+      Object.assign(light.current, { x, toX: x, power: REST, toPower: REST })
+      paint()
+    })
+    see.observe(bar.current!)
+    return () => see.disconnect()
+  }, [])
   useEffect(() => {
     const l = light.current
     return () => {
