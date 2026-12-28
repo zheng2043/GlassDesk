@@ -273,7 +273,8 @@ button { cursor: default; }
 
   /* 导航和它缩成的按钮 */
   .rail { position: relative; flex: none; height: var(--m-tall); }
-  .rail > .strip { display: block; margin-left: var(--m-strip); width: calc(100% - var(--m-strip)); }
+  .rail > .strip:not(.strip-empty) { display: block; }
+  .rail > .strip { margin-left: var(--m-strip); width: calc(100% - var(--m-strip)); }
   .rail-nav { position: absolute; z-index: 2; left: var(--m-x); top: var(--m-y); width: var(--m-w); height: var(--m-h); border-radius: var(--m-r); }
   .rail:not([data-mini]) .rail-nav { max-width: calc(100% + 9px); }
   .rail-nav > div { border-radius: inherit; }

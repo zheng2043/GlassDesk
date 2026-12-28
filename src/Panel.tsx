@@ -207,7 +207,7 @@ export function Panel() {
               <Rail
                 mini={mini}
                 strip={<ExamStrip exams={state.exams} now={now} open={open} holiday={holiday} onOpen={() => visit('exams')} />}
-                nav={<SpotlightNav items={NAV} active={isTab(page) ? page : last.current} onSelect={select} />}
+                nav={<SpotlightNav items={NAV} active={isTab(page) ? page : mini ? last.current : null} onSelect={select} />}
                 button={
                   <button className="mini-nav" title="展开导航" onClick={back}>
                     <Last width={19} height={19} />
