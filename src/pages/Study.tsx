@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from 'react'
 import { backend, type AppState, type Course, type Item, type Practice, type Role, type Sem } from '../backend'
 import { DropBar, dragSource, useFileDrop, type FileDrop } from '../drop'
 import { Files } from '../Files'
+import { Fold } from '../Fold'
 import { Back, Calendar, File, Folder, Note, Plus } from '../icons'
 import { activeSem } from '../school'
 import { Submit } from '../Submit'
@@ -162,7 +163,7 @@ function Courses({ state, open, view, onOlder }: { state: AppState; open: boolea
       {course && chapter ? (
         <NoteView key={chapter.id} chapter={chapter} files={course.items.filter((i) => !i.typed && i.note_of.includes(chapter.id!))} hover={!!hover} attempt={attempt} reload={load} onBack={() => showNote(null)} />
       ) : course ? (
-        <CourseView course={course} dragging={!!hover} hoverRole={hoverCourse === 'work' ? undefined : hoverRole} hoverWork={hoverCourse === 'work' ? Number(hoverRole) : null} drop={drop} attempt={attempt} read={read} asked={asked} dismiss={() => setAsked(null)} openNote={(id) => (setAsked(null), showNote(id))} onBack={() => select(null)} />
+        <CourseView course={course} settings={state.settings} dragging={!!hover} hoverRole={hoverCourse === 'work' ? undefined : hoverRole} hoverWork={hoverCourse === 'work' ? Number(hoverRole) : null} drop={drop} attempt={attempt} read={read} asked={asked} dismiss={() => setAsked(null)} openNote={(id) => (setAsked(null), showNote(id))} onBack={() => select(null)} />
       ) : (
         <div className="courses">
           {data.courses.map((c) => (
@@ -216,8 +217,8 @@ type Read = (item: Item, on: boolean) => void
 /** 可选的错开数，超出范围的现有值也列出来 */
 const offsets = (now: number) => [...new Set([-2, -1, 0, 1, 2, 3, now])].sort((a, b) => a - b)
 
-function CourseView(props: { course: Course; dragging: boolean; hoverRole?: string; hoverWork: number | null; drop: FileDrop<string>; attempt: Attempt; read: Read; asked: number | null; dismiss: () => void; openNote: (id: number) => void; onBack: () => void }) {
-  const { course, dragging, hoverRole, hoverWork, drop, attempt, read, asked, dismiss, openNote, onBack } = props
+function CourseView(props: { course: Course; settings: Record<string, string>; dragging: boolean; hoverRole?: string; hoverWork: number | null; drop: FileDrop<string>; attempt: Attempt; read: Read; asked: number | null; dismiss: () => void; openNote: (id: number) => void; onBack: () => void }) {
+  const { course, settings, dragging, hoverRole, hoverWork, drop, attempt, read, asked, dismiss, openNote, onBack } = props
   const of = (role: Role) => course.items.filter((i) => i.role === role)
   const shown = (role: Role) => role === 'chapter' || course.folders.some(([, r]) => r === role) || of(role).length > 0
   const extra = of('extra')
@@ -248,43 +249,39 @@ function CourseView(props: { course: Course; dragging: boolean; hoverRole?: stri
       )}
       {SECTIONS.filter(shown).map((role) => (
         <section key={role} className="kind" data-role={role} data-hover={hoverRole === role || undefined}>
-          <h2>
-            {ROLES[role]}
-            {role !== 'assignment' && of(role).length > 0 && <span>{progress(of(role))}</span>}
-          </h2>
-          <Rows items={of(role)} attempt={attempt} read={read} notes={role === 'chapter' ? { has: (id) => notesOf(id).length > 0, open: openNote, asked, dismiss } : undefined} work={role === 'tutorial' || role === 'lab' ? { hover: hoverWork, drop } : undefined} />
+          <Fold id={`course-${course.id}-${role}`} settings={settings} title={ROLES[role]} count={of(role).length > 0 && (role === 'assignment' ? of(role).length : progress(of(role)))}>
+            <Rows items={of(role)} attempt={attempt} read={read} notes={role === 'chapter' ? { has: (id) => notesOf(id).length > 0, open: openNote, asked, dismiss } : undefined} work={role === 'tutorial' || role === 'lab' ? { hover: hoverWork, drop } : undefined} />
+          </Fold>
         </section>
       ))}
       {notes.length > 0 && (
         <section className="kind" data-role="note" data-hover={hoverRole === 'note' || undefined}>
-          <h2>
-            我的笔记
-            {noted.length > 0 && <span>{noted.length} 份课件</span>}
-          </h2>
-          {noted.length > 0 && (
-            <div className="group">
-              {noted.map((c) => {
-                const mine = notesOf(c.id!)
-                const files = mine.filter((n) => !n.typed)
-                const says = [mine.find((n) => n.typed)?.preview, files.length === 1 ? files[0].name : files.length > 0 && `${files.length} 个文件`].filter(Boolean).join(' · ')
-                return (
-                  <div key={c.id} className="row read-row">
-                    <Note width={18} height={18} />
-                    <button className="!block" onClick={() => openNote(c.id!)}>
-                      <span className="line">{bare(c.name)}</span>
-                      <span className="line dim text-[12px]">{says}</span>
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-          {others.length > 0 && (
-            <>
-              {noted.length > 0 && <p className="note pb-1.5">没有对应课件的</p>}
-              <Rows items={others} attempt={attempt} read={read} />
-            </>
-          )}
+          <Fold id={`course-${course.id}-note`} settings={settings} title="我的笔记" count={noted.length > 0 && `${noted.length} 份课件`}>
+            {noted.length > 0 && (
+              <div className="group">
+                {noted.map((c) => {
+                  const mine = notesOf(c.id!)
+                  const files = mine.filter((n) => !n.typed)
+                  const says = [mine.find((n) => n.typed)?.preview, files.length === 1 ? files[0].name : files.length > 0 && `${files.length} 个文件`].filter(Boolean).join(' · ')
+                  return (
+                    <div key={c.id} className="row read-row">
+                      <Note width={18} height={18} />
+                      <button className="!block" onClick={() => openNote(c.id!)}>
+                        <span className="line">{bare(c.name)}</span>
+                        <span className="line dim text-[12px]">{says}</span>
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {others.length > 0 && (
+              <>
+                {noted.length > 0 && <p className="note pb-1.5">没有对应课件的</p>}
+                <Rows items={others} attempt={attempt} read={read} />
+              </>
+            )}
+          </Fold>
         </section>
       )}
       {SECTIONS.some((r) => !shown(r)) && (

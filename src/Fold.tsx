@@ -4,7 +4,7 @@ import { isFolded, toggled } from './folded'
 import { Chevron } from './icons'
 
 /** 能收起来的一块。收起时标题还在，拖东西到标题上一样能放进去 */
-export function Fold(props: { id: string; title: ReactNode; count?: number; settings: Record<string, string>; actions?: ReactNode; children: ReactNode }) {
+export function Fold(props: { id: string; title: ReactNode; count?: ReactNode; settings: Record<string, string>; actions?: ReactNode; children: ReactNode }) {
   const { id, title, count, settings, actions, children } = props
   const folded = isFolded(settings, id)
   return (
