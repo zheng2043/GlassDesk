@@ -89,6 +89,13 @@ export function useShape(blocks: Blocks | null, left: boolean, open: boolean, pa
         return rest()
       }
       if (!s.run) return start(to)
+      // 气泡已经在缩小、破裂了，没法倒着放：直接算关好了，从头再来
+      if (s.run.leg === 'burst') {
+        if (to === 'off') return void (s.after = null)
+        s.run = null
+        s.after = null
+        return start(to)
+      }
       // 还在动时又点了：在这段路上就掉头，不在就走完再去
       const { from, to: end } = LEGS[s.run.leg]
       s.after = null
@@ -120,7 +127,7 @@ export function useShape(blocks: Blocks | null, left: boolean, open: boolean, pa
     return () => watch.disconnect()
   }, [at, moving, paint, parts])
 
-  return { at, moving, go }
+  return { at, moving, go, paint }
 }
 
 function put(el: HTMLElement, b: Block) {
@@ -139,21 +146,25 @@ function draw(f: Frame, blocks: Blocks, left: boolean, goo: boolean, { stage, pa
   for (const [k, v] of Object.entries(vars)) main.style.setProperty(k, v)
   all.setProperty('--ww', `${blocks.window.w}px`)
   all.setProperty('--wh', `${blocks.window.h}px`)
-  // 收起时整个滑出屏幕
-  const far = left ? Math.max(...f.boxes.map((b) => b.x1)) : blocks.window.w - Math.min(...f.boxes.map((b) => b.x0))
-  all.setProperty('--away', `${(left ? -1 : 1) * (far + 12)}px`)
   // 两块玻璃的明暗各看各的背景，在中间的缝里过渡
   all.setProperty('--from', left ? '270deg' : '90deg')
   all.setProperty('--seam', `${left ? blocks.window.w - p.x - p.w : p.x}px`)
   all.setProperty('--grown', f.grown.toFixed(3))
   stage.current!.toggleAttribute('data-goo', goo)
+  main.style.translate = f.sway ? `${f.sway.toFixed(2)}px` : ''
+  const bits = stage.current!.querySelector('.goo-bits')
+  if (bits && (f.bits || bits.firstChild)) bits.innerHTML = f.bits ?? ''
   if (goo) {
     const d = outline(f)
     all.setProperty('--outline', `path("${d}")`)
-    stage.current!.querySelectorAll('.goo path').forEach((e) => e.setAttribute('d', d))
+    stage.current!.querySelectorAll('.goo path:not(.goo-bits *)').forEach((e) => e.setAttribute('d', d))
   }
   const page = slot.current?.querySelector<HTMLElement>('.page')
-  if (page) page.style.opacity = f.page < 1 ? f.page.toFixed(3) : ''
+  if (page) {
+    page.style.opacity = f.page < 1 ? f.page.toFixed(3) : ''
+    // 正在淡掉的页面点不到，一直看得清的照常能用
+    page.style.pointerEvents = f.page < 1 ? 'none' : ''
+  }
   if (!ai.current) return
   ai.current.style.opacity = f.ai < 1 ? f.ai.toFixed(3) : ''
   ai.current.style.visibility = f.ai ? '' : 'hidden'

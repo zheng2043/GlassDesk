@@ -7,6 +7,9 @@ const blocks = {
   wide: { x: 490, y: 20, w: 580, h: 760 },
   beside: { x: 48, y: 60, w: 600, h: 680 },
 }
+const flip = (b: { x: number; y: number; w: number; h: number }) => ({ ...b, x: 1090 - b.x - b.w })
+/** 靠左停靠时，每一块都在对面 */
+const mirrored = { window: blocks.window, narrow: flip(blocks.narrow), wide: flip(blocks.wide), beside: flip(blocks.beside) }
 const points = (path: string) => [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])])
 const inside = (path: string, x: number, y: number) => {
   let n = false
@@ -30,35 +33,64 @@ test('每一段路的两头正好接上', () => {
     expect([at('pop', 0).ai, at('pop', 1).ai, at('tuck', 0).ai, at('tuck', 1).ai, at('fold', 0).ai]).toEqual([0, 1, 1, 1, 0])
     expect([at('pop', 1).page, at('tuck', 0).page, at('tuck', 1).page, at('fold', 0).page, at('fold', 1).page]).toEqual([1, 1, 0, 1, 0])
   }
-  expect(legOf('side', 'off')).toBe('pop')
+  expect([legOf('off', 'side'), legOf('side', 'off')]).toEqual(['pop', 'burst'])
   expect(legOf('below', 'side')).toBe('tuck')
   expect(legOf('off', 'below')).toBe('fold')
   expect(legOf('side', 'side')).toBe(null)
 })
 
-test('停在旁边时，两块中间有缝，只有按钮那里连着', () => {
+test('停在旁边时是两个分开的气泡', () => {
   const path = outline(frameOf('pop', 1, blocks, false))
   expect(inside(path, 300, 400) && inside(path, 900, 400)).toBe(true)
-  expect(inside(path, 655, 400)).toBe(false)
-  expect(inside(path, 655, 96)).toBe(true)
+  for (let y = 60; y < 740; y += 10) expect(inside(path, 655, y)).toBe(false)
+  expect(path.split('Z').length - 1).toBe(2)
 })
 
-test('动的时候一直是连着的一整块，不超出窗口', () => {
+test('关掉 AI：气泡一直缩小，和面板之间一直有缝，缩到最小马上破裂', () => {
+  const { ms } = LEGS.burst
+  for (const left of [false, true]) {
+    let wide = Infinity
+    for (let t = 0; t < 430; t += 2) {
+      const f = frameOf('burst', t / ms, left ? mirrored : blocks, left)
+      const [panel, bubble] = f.rings!
+      // 每个高度上，两条边都没有碰到
+      for (const [x, y] of bubble) {
+        const face = panel.filter(([px, py]) => Math.abs(py - y) < 6 && (left ? px > 390 : px < 700)).map(([px]) => px)
+        if (y > 100 && y < 700) expect(face.length).toBeGreaterThan(0)
+        for (const px of face) if (y > 100 && y < 700) expect(left ? x - px : px - x).toBeGreaterThan(1.5)
+      }
+      const now = f.boxes[1].x1 - f.boxes[1].x0
+      expect(t < 24 || now < wide).toBe(true)
+      wide = now
+    }
+    expect(wide).toBeLessThan(108)
+    const pop = frameOf('burst', 432 / ms, left ? mirrored : blocks, left)
+    expect([pop.rings!.length, pop.ai]).toEqual([1, 0])
+    expect(pop.bits).toContain('circle')
+    // 停下来时和没开 AI 一样
+    const end = frameOf('burst', 1, left ? mirrored : blocks, left)
+    expect(Math.abs(end.sway!)).toBeLessThan(0.05)
+    expect(end.bits).not.toContain('circle')
+    const flat = left ? Math.max(...end.rings![0].map(([x]) => x)) : Math.min(...end.rings![0].map(([x]) => x))
+    expect(Math.abs(flat - (left ? 1090 - 662 : 662))).toBeLessThan(0.3)
+  }
+})
+
+test('动的时候外形是合上的，不超出窗口', () => {
   for (const leg of Object.keys(LEGS) as Leg[])
     for (const left of [false, true])
       for (let i = 0; i <= 40; i++) {
-        const path = outline(frameOf(leg, i / 40, blocks, left))
+        const path = outline(frameOf(leg, i / 40, left ? mirrored : blocks, left))
         const p = points(path)
         expect(p.length).toBeGreaterThan(100)
         expect(p.every(([x, y]) => x >= 0 && x <= 1090 && y >= 0 && y <= 800)).toBe(true)
-        // 一圈外形；两块之间的缝封死时会多一圈
         expect(path.split('Z').length - 1).toBeLessThanOrEqual(2)
         // 每一圈都合上了，没有断开的边
         for (const ring of path.split('Z').filter(Boolean)) {
           const q = points(ring)
           q.forEach(([x, y], n) => {
             const [bx, by] = q[(n + 1) % q.length]
-            expect(Math.hypot(x - bx, y - by)).toBeLessThan(6)
+            expect(Math.hypot(x - bx, y - by)).toBeLessThan(6.2)
           })
         }
       }

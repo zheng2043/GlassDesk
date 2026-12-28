@@ -7,6 +7,9 @@ export function Goo({ solid }: { solid: boolean }) {
           <filter id="goo-soft" x="-5%" y="-5%" width="110%" height="110%">
             <feGaussianBlur stdDeviation="7" />
           </filter>
+          <filter id="burst-soft" x="-60%" y="-60%" width="220%" height="220%">
+            <feGaussianBlur stdDeviation="1.1" />
+          </filter>
         </defs>
         <path className="goo-shadow" />
       </svg>
@@ -30,6 +33,7 @@ export function Goo({ solid }: { solid: boolean }) {
           <path className="goo-glow" />
           <path className="goo-rim" />
         </g>
+        <g className="goo-bits" />
       </svg>
     </div>
   )
