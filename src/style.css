@@ -32,7 +32,7 @@ button { cursor: default; }
 
   /* ---------- 面板 ---------- */
   /* 窗口按最大的样子留好了，面板和 AI 各在哪里由 shape.ts 摆，四周至少留 20px 给阴影。空着的地方必须全透明 */
-  .stage { position: relative; height: 100%; overflow: hidden; }
+  .stage { position: relative; height: 100%; }
   .panel {
     position: absolute;
     display: flex;
@@ -46,7 +46,10 @@ button { cursor: default; }
   }
   .stage[data-gone], .stage[data-gone] * { visibility: hidden !important; }
   /* 面板从气泡里长大时，玻璃里的画面反着缩，看起来还是后面那片桌面 */
-  .stage { --z: 1; --origin: 0 0; }
+  .stage { --z: 1; --origin: 0 0; translate: var(--dx, 0px) var(--dy, 0px); }
+  /* 拖动面板时也一样：面板在动，玻璃里的桌面不动 */
+  :is(.glass-view, .goo-view, .glass-lens::before) { translate: calc(-1 * var(--dx, 0px)) calc(-1 * var(--dy, 0px)); }
+  .stage[data-dragging] { cursor: move; }
   /* 各自留一层，里面的东西动的时候不用重画模糊 */
   .panel, .beside, .goo, .glass-view, .goo-view, .glass-lens::before { will-change: transform; }
   :is(.glass-view, .goo-view) { transform: scale(calc(1 / var(--z))); transform-origin: var(--origin); }

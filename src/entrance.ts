@@ -92,6 +92,9 @@ export function useEntrance(now: Opening, blocks: Blocks | null, left: boolean, 
       if (ball) place(floating)
       stage.style.transformOrigin = `${x}px ${y}px`
       stage.style.setProperty('--origin', `${x}px ${y}px`)
+      // 面板被拖到远处时从更小开始，看得出是从气泡里出来的
+      const far = Math.hypot(blocks.narrow.x + blocks.narrow.w / 2 - x, blocks.narrow.y + blocks.narrow.h / 2 - y)
+      const least = mix(0.62, 0.3, part(far, 500, 1300))
       const step = (t: number) => {
         // 没有气泡可以破，就直接长出来
         if (!ball) t += 110
@@ -108,7 +111,7 @@ export function useEntrance(now: Opening, blocks: Blocks | null, left: boolean, 
           bits.innerHTML = burst(x, y, BIG.r, part(t, 90, 430), 2) + (exam ? burst(small, y + SMALL.y - BIG.y, SMALL.r, part(t, 140, 430), 5) : '')
         }
         if (t >= 130) {
-          const z = mix(0.62, 1, spring(part(t, 130, 560)))
+          const z = mix(least, 1, spring(part(t, 130, 560)))
           stage.style.transform = `scale(${z.toFixed(4)})`
           stage.style.setProperty('--z', z.toFixed(4))
           stage.style.opacity = out(part(t, 130, 330)).toFixed(3)

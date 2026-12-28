@@ -1,6 +1,6 @@
 //! 界面能调用的操作。
 use crate::{
-    dock::{Bubble, Dock, Opened},
+    dock::{Blocks, Bubble, Dock, Opened},
     notices::Notices,
     shortcuts::{self, Binding},
     Store,
@@ -113,7 +113,7 @@ pub fn set_setting(
     }
     store.db().set(&key, &value)?;
     match key.as_str() {
-        "edge" | "pill_pos" => dock.relayout(),
+        "edge" | "pill_pos" | "panel_at" => dock.relayout(),
         "glass" => dock.refresh_backdrop(),
         "notify_exam" | "notify_assignment" | "notify_memo" => notices.changed(),
         "theme" => crate::apply_theme(&app, Some(&value)),
@@ -296,6 +296,17 @@ pub fn panel_drawn(dock: State<Arc<Dock>>) {
 #[tauri::command]
 pub fn pill_float(dock: State<Arc<Dock>>, on: bool) {
     dock.float_pill(on);
+}
+
+/// 按住面板顶部开始拖动
+#[tauri::command(async)]
+pub fn panel_drag(dock: State<'_, Arc<Dock>>) {
+    dock.drag_panel();
+}
+
+#[tauri::command(async)]
+pub fn panel_drop(dock: State<'_, Arc<Dock>>, x: f64, y: f64) -> Option<Blocks> {
+    dock.drop_panel(x, y)
 }
 
 #[tauri::command]

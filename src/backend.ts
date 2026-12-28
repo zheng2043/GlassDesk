@@ -208,6 +208,8 @@ export interface Blocks {
   beside: Block | null
   /** 挂件的圆气泡的中心，`rest` 是靠在屏幕边时的横坐标 */
   ball: { x: number; rest: number; y: number }
+  /** 面板靠着左边，AI 往右弹 */
+  left: boolean
 }
 export interface Opened {
   section: string | null
@@ -431,6 +433,10 @@ export interface Backend {
   onClosed(f: () => void): () => void
   /** 展开时面板里画好了和挂件一样的气泡，挂件可以收走了 */
   drawn(): Promise<void>
+  /** 开始拖动面板，窗口整个留出来 */
+  dragPanel(): Promise<void>
+  /** 松手时面板左上角在窗口里的位置。记住它，返回每一块的新位置 */
+  dropPanel(x: number, y: number): Promise<Blocks | null>
   /** 气泡要飘出来，或者已经靠回去了 */
   float(on: boolean): void
   /** 面板正缩成飘在外面的气泡 */
@@ -569,6 +575,8 @@ const tauri = (): Backend => ({
   onBlocks: (f) => on('panel-blocks', f),
   onClosed: (f) => on('panel-closed', f),
   drawn: () => invoke('panel_drawn'),
+  dragPanel: () => invoke('panel_drag'),
+  dropPanel: (x, y) => invoke('panel_drop', { x, y }),
   float: (on) => void invoke('pill_float', { on }),
   onPillOut: (f) => on('pill-out', f),
   onPillDock: (f) => on('pill-dock', f),

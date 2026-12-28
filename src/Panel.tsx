@@ -8,6 +8,7 @@ import { Goo } from './Goo'
 import { Book, Chat, Check, Chevron, Code, Collapse, Cup, Gamepad, Gear, Paper, Pin, Plus } from './icons'
 import { chosen, inEdge } from './ai'
 import { Ball, lookOf } from './Ball'
+import { useDrag } from './drag'
 import { draggingOut } from './drop'
 import { useEntrance, type Opening } from './entrance'
 import { Ai } from './pages/Ai'
@@ -61,9 +62,12 @@ export function Panel() {
   const door = useRef<HTMLDivElement>(null)
   const bits = useRef<SVGGElement>(null)
   const parts = useMemo(() => ({ stage, panel, slot, ai: beside, door, bits }), [])
-  const left = state?.settings.edge === 'left'
+  /** 面板靠着哪一侧。自己拖过的话，和挂件停靠的那一侧可能不一样 */
+  const left = blocks?.left ?? state?.settings.edge === 'left'
+  const docked = state?.settings.edge === 'left'
   const { at, moving, go, paint } = useShape(blocks, left, open, parts, `${!!state} ${state?.settings.onboarded} ${page}`)
-  const rested = useEntrance(opening, blocks, left, at, parts, paint, !!state)
+  const rested = useEntrance(opening, blocks, docked, at, parts, paint, !!state)
+  const { dragging, handle } = useDrag(stage, blocks, at, rested && !moving, setBlocks)
 
   /** 打开一页。AI 占着导航下面时，让它到旁边去；旁边放不下就收起来 */
   const visit = (to: Page) => {
@@ -163,7 +167,7 @@ export function Panel() {
 
   return (
     <>
-      <div className="stage" ref={stage} data-gone="" data-moving={moving || undefined} data-hints={state.settings.hints} style={gooStyle(backdrop, isDark, clarity) as CSSProperties}>
+      <div className="stage" ref={stage} data-gone="" data-moving={moving || undefined} data-dragging={dragging || undefined} data-hints={state.settings.hints} style={gooStyle(backdrop, isDark, clarity) as CSSProperties}>
         <Goo solid={!backdrop} />
         <main className="panel" ref={panel} style={glassStyle(backdrop, isDark, clarity, below ? backdrop?.wide ?? backdrop : backdrop) as CSSProperties}>
           <div className="glass" data-solid={!backdrop || undefined} aria-hidden>
@@ -171,7 +175,7 @@ export function Panel() {
             <div className="glass-lens" />
             <div className="glass-veil" />
           </div>
-          <Header phase={phase} now={now}>
+          <Header phase={phase} now={now} handle={handle}>
             <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，鼠标移开也不收起'} onClick={togglePin}>
               <Pin />
             </button>
@@ -243,12 +247,12 @@ export function Panel() {
         </main>
         {(at !== 'off' || moving) && (
           <div className="beside" ref={beside}>
-            <Ai state={state} still={rested && !moving} place={`${at} ${JSON.stringify(blocks)}`} onSettings={() => (startAt('ai'), visit('settings'))} />
+            <Ai state={state} still={rested && !moving && !dragging} place={`${at} ${JSON.stringify(blocks)}`} onSettings={() => (startAt('ai'), visit('settings'))} />
           </div>
         )}
       </div>
       <div className="door" ref={door} aria-hidden>
-        <Ball look={lookOf(state, now)} left={left} />
+        <Ball look={lookOf(state, now)} left={docked} />
       </div>
       <svg className="door-bits" aria-hidden>
         <g ref={bits} />
@@ -257,9 +261,9 @@ export function Panel() {
   )
 }
 
-function Header({ phase, now, children }: { phase: Phase; now: Date; children: ReactNode }) {
+function Header({ phase, now, handle, children }: { phase: Phase; now: Date; handle: ReturnType<typeof useDrag>['handle']; children: ReactNode }) {
   return (
-    <header>
+    <header title="按住可以拖动界面" {...handle}>
       <div className="flex items-start justify-between gap-3">
         <h1>
           <strong>{headline(phase)}</strong>

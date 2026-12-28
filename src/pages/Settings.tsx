@@ -119,6 +119,13 @@ function System({ state }: { state: AppState }) {
       <Group title="外观与停靠" note={get('glass', 'auto') === 'auto' ? '主题选自动时，亮的桌面配浅色玻璃，暗的配深色玻璃，这样最通透。' : undefined}>
         <Choice label="停靠在" value={get('edge', 'right')} options={{ left: '左侧', right: '右侧' }} onChange={(v) => backend.set('edge', v)} />
         <Slider label="挂件高度" setting="pill_pos" value={Number(get('pill_pos', '0.4'))} />
+        <div className="row">
+          <span>
+            界面位置
+            <span className="block text-[12px] dim">打开后按住界面顶部就能拖动</span>
+          </span>
+          {get('panel_at', '') && <button className="chip" onClick={() => void backend.set('panel_at', '')}>放回挂件旁边</button>}
+        </div>
         <Choice label="背景" value={get('glass', 'auto')} options={{ auto: '玻璃', solid: '纯色' }} onChange={(v) => backend.set('glass', v)} />
         {get('glass', 'auto') === 'auto' && <Slider label="通透" setting="clarity" value={Number(get('clarity', '0.8'))} />}
         <Choice label="主题" value={get('theme', 'auto')} options={{ auto: '自动', light: '浅色', dark: '深色' }} onChange={(v) => backend.set('theme', v)} />

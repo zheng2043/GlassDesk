@@ -7,7 +7,7 @@ use glassdesk_core::{
     autohide::{AutoHide, Input, OpenedBy},
     db::Exam,
     drag_out::{drag_out, Kind},
-    geometry::{self, Edge, Layout, Monitor, Rect, Shape, PANEL_MARGIN},
+    geometry::{self, Edge, Layout, Monitor, Rect, Shape, Spot, PANEL_MARGIN},
     remind,
     win32::{self, Fullscreen},
 };
@@ -29,6 +29,8 @@ use windows_core::Interface;
 const SHRINK: Duration = Duration::from_millis(340);
 /// 展开时网页最迟这时画好了气泡，挂件一定可以收走了
 const HAND_OVER: Duration = Duration::from_millis(500);
+/// 再过这么久面板一定长好了，窗口只留面板那一块
+const GROWN: Duration = Duration::from_millis(350);
 /// 面板开着时，每隔这么多次检查才看一眼屏幕有没有变，大约一秒
 const SCREEN_EVERY: u32 = 12;
 /// 收起这么久以后才挂起网页内核，避免刚收起又展开时要等它恢复
@@ -86,16 +88,18 @@ pub struct Blocks {
     wide: Block,
     beside: Option<Block>,
     ball: Ball,
+    /// 面板靠着左边，AI 往右弹
+    left: bool,
 }
 
 impl Blocks {
-    fn new(l: &Layout, m: &Monitor, edge: Edge, pos: f64) -> Blocks {
+    fn new(l: &Layout, m: &Monitor, at: &Spot) -> Blocks {
         let scale = m.scale;
         let css = |r: Rect| Block { x: f64::from(r.x) / scale, y: f64::from(r.y) / scale, w: f64::from(r.w) / scale, h: f64::from(r.h) / scale };
         let part = |r: Rect| css(l.inside(r));
-        let ((x, y), (rest, _)) = (geometry::ball(m, edge, pos, true), geometry::ball(m, edge, pos, false));
+        let ((x, y), (rest, _)) = (geometry::ball(m, at.edge, at.pos, true), geometry::ball(m, at.edge, at.pos, false));
         let ball = part(Rect { x, y, w: rest - x, h: 0 });
-        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part), ball: Ball { x: ball.x, rest: ball.x + ball.w, y: ball.y } }
+        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part), ball: Ball { x: ball.x, rest: ball.x + ball.w, y: ball.y }, left: l.side == Edge::Left }
     }
 }
 
@@ -167,6 +171,8 @@ pub struct Dock {
     pressed: AtomicBool,
     /// 气泡飘在外面，挂件的整个窗口都留着
     floating: AtomicBool,
+    /// 正拖着面板
+    dragging: AtomicBool,
     hold: AtomicBool,
     pinned: AtomicBool,
     started: Instant,
@@ -236,6 +242,7 @@ impl Dock {
             motion: AtomicU64::new(0),
             pressed: AtomicBool::new(false),
             floating: AtomicBool::new(false),
+            dragging: AtomicBool::new(false),
             hold: AtomicBool::new(false),
             pinned: AtomicBool::new(false),
             started: Instant::now(),
@@ -250,12 +257,15 @@ impl Dock {
         self.app.state::<Store>().db().get(key)
     }
 
-    /// 当前该停靠的屏幕、边和上下位置。
-    fn place(&self) -> Option<(Monitor, Edge, f64)> {
+    /// 现在用哪块屏幕，挂件和面板停在上面哪里。
+    fn place(&self) -> Option<(Monitor, Spot)> {
         let edge = Edge::parse(self.setting("edge").as_deref().unwrap_or("right"));
         let pos = self.setting("pill_pos").and_then(|v| v.parse().ok()).unwrap_or(0.4);
         let screen = self.setting("pill_monitor");
-        geometry::chosen_monitor(&win32::monitors(), edge, screen.as_deref()).map(|m| (m, edge, pos))
+        geometry::chosen_monitor(&win32::monitors(), edge, screen.as_deref()).map(|m| {
+            let panel = self.setting("panel_at").as_deref().and_then(Spot::parse_panel);
+            (m, Spot { edge, pos, panel })
+        })
     }
 
     /// 挂件和面板里的网页跟着屏幕一起缩小，这样网页里的尺寸不用变。
@@ -290,11 +300,13 @@ impl Dock {
     /// 面板用的背景，三块地方各看各的亮度。顺便记下它是对着哪个窗口取的。
     fn backdrop(&self, l: &Layout) -> Option<Backdrop> {
         let image = (self.setting("glass").as_deref() != Some("solid")).then(|| {
-            let (w, h) = ((l.window.w / SAMPLE).max(1), (l.window.h / SAMPLE).max(1));
+            // 高分屏上取稀一点，图不会太大，模糊以后看不出来
+            let every = if l.window.w > 2880 { 2 * SAMPLE } else { SAMPLE };
+            let (w, h) = ((l.window.w / every).max(1), (l.window.h / every).max(1));
             let px = win32::capture(l.window, w, h)?;
             let part = |r: Rect| {
                 let r = l.inside(r);
-                light(&px, w, h, Rect { x: r.x / SAMPLE, y: r.y / SAMPLE, w: r.w / SAMPLE, h: r.h / SAMPLE })
+                light(&px, w, h, Rect { x: r.x / every, y: r.y / every, w: r.w / every, h: r.h / every })
             };
             Some(Backdrop { light: part(l.narrow), wide: Some(part(l.wide)), beside: l.beside.map(part), image: bmp(&px, w, h) })
         });
@@ -309,7 +321,7 @@ impl Dock {
         if win32::fullscreen() == Fullscreen::Exclusive {
             return;
         }
-        let Some((monitor, edge, pos)) = self.place() else { return };
+        let Some((monitor, at)) = self.place() else { return };
         self.close_bubble();
         let welcome = self.setting("onboarded").is_none();
         let was_open = {
@@ -321,8 +333,8 @@ impl Dock {
                 s.auto = AutoHide::new();
             }
             s.open = true;
-            s.zone = geometry::keep_open_zone(&monitor, edge, pos, s.shape);
-            s.near = geometry::leave_zone(&monitor, edge, pos, s.shape);
+            s.zone = geometry::keep_open_zone(&monitor, &at, s.shape);
+            s.near = geometry::leave_zone(&monitor, &at, s.shape);
             s.suspended = false;
             was
         };
@@ -339,13 +351,13 @@ impl Dock {
             win32::hide(self.panel_hwnd);
             win32::next_frame();
             self.zoom_to(&monitor);
-            let l = geometry::layout(&monitor, edge, pos);
+            let l = geometry::layout(&monitor, &at);
             let backdrop = self.backdrop(&l);
             let shape = self.lock().shape;
-            win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, monitor.scale)));
+            win32::keep_only(self.panel_hwnd, Some(with_ball(&l, &monitor, &at, shape)));
             win32::place_exactly(self.panel_hwnd, l.window);
             let floating = seen.then(|| self.floating.load(SeqCst));
-            let opened = Opened { section: section.map(Into::into), backdrop, blocks: Blocks::new(&l, &monitor, edge, pos), floating };
+            let opened = Opened { section: section.map(Into::into), backdrop, blocks: Blocks::new(&l, &monitor, &at), floating };
             {
                 let mut s = self.lock();
                 s.opened = Some(opened.clone());
@@ -357,6 +369,10 @@ impl Dock {
                 thread::sleep(HAND_OVER);
                 if dock.motion.load(SeqCst) == turn {
                     dock.put_pill_away();
+                }
+                thread::sleep(GROWN);
+                if dock.motion.load(SeqCst) == turn && !dock.dragging.load(SeqCst) {
+                    dock.trim_panel();
                 }
             });
         }
@@ -384,8 +400,14 @@ impl Dock {
             s.closed_at = Some(Instant::now());
             s.opened = None;
         }
-        // 嵌在里面的网页不会跟着滑出去，先藏起来
+        // 嵌在里面的网页不会跟着缩小，先藏起来
         crate::ai::hide(&self.app);
+        self.dragging.store(false, SeqCst);
+        // 路上要用到挂件那里
+        if let Some((m, at)) = self.place() {
+            let shape = self.lock().shape;
+            win32::keep_only(self.panel_hwnd, Some(with_ball(&geometry::layout(&m, &at), &m, &at, shape)));
+        }
         self.hold.store(false, SeqCst);
         let _ = self.panel.emit_to("panel", "panel-closed", ());
         // 面板会缩成飘在外面的气泡，挂件从那里接着靠到边上
@@ -433,12 +455,12 @@ impl Dock {
 
     /// AI 弹出、收回或换地方。动的时候留出路上用到的，停稳后只留停下的那一块，别处点得到后面。
     pub fn set_shape(self: &Arc<Self>, shape: Shape, moving: bool) {
-        let Some((m, edge, pos)) = self.place() else { return };
+        let Some((m, at)) = self.place() else { return };
         let (from, stale) = {
             let mut s = self.lock();
             let from = std::mem::replace(&mut s.shape, shape);
-            s.zone = geometry::keep_open_zone(&m, edge, pos, shape);
-            s.near = geometry::leave_zone(&m, edge, pos, shape);
+            s.zone = geometry::keep_open_zone(&m, &at, shape);
+            s.near = geometry::leave_zone(&m, &at, shape);
             s.auto.resized();
             if !s.open {
                 return;
@@ -453,13 +475,13 @@ impl Dock {
                 self.refresh_backdrop();
             }
         }
-        let l = geometry::layout(&m, edge, pos);
+        let l = geometry::layout(&m, &at);
         let area = {
             let mut s = self.lock();
             // 动到一半掉头时，原来那段路还在用
             let before = s.way.take().filter(|_| moving);
             if moving {
-                let way = l.moving_area(from, shape, edge, m.scale);
+                let way = l.moving_area(from, shape, m.scale);
                 let way = before.map_or(way, |b| geometry::join(b, way));
                 s.way = Some(way);
                 way
@@ -468,6 +490,53 @@ impl Dock {
             }
         };
         win32::keep_only(self.panel_hwnd, Some(area));
+    }
+
+    /// 停稳以后窗口只留面板和 AI 那一块，别处点得到后面。
+    fn trim_panel(&self) {
+        let Some((m, at)) = self.place() else { return };
+        let shape = {
+            let s = self.lock();
+            if !s.open || s.way.is_some() {
+                return;
+            }
+            s.shape
+        };
+        win32::keep_only(self.panel_hwnd, Some(geometry::layout(&m, &at).shape_area(shape, m.scale)));
+    }
+
+    /// 开始拖动面板：窗口先整个留出来，拖到哪里都画得到。
+    pub fn drag_panel(&self) {
+        if !self.is_open() {
+            return;
+        }
+        self.dragging.store(true, SeqCst);
+        crate::ai::hide(&self.app);
+        win32::keep_only(self.panel_hwnd, None);
+    }
+
+    /// 松手，面板左上角在窗口里的这个地方（CSS 像素）。记住它，返回每一块的新位置。
+    pub fn drop_panel(self: &Arc<Self>, x: f64, y: f64) -> Option<Blocks> {
+        self.dragging.store(false, SeqCst);
+        let (m, mut at) = self.place()?;
+        let window = geometry::layout(&m, &at).window;
+        let px = |v: f64| (v * m.scale).round() as i32;
+        let (fx, fy) = geometry::panel_at(&m, window.x + px(x), window.y + px(y));
+        at.panel = Some((fx, fy));
+        if let Err(e) = self.app.state::<Store>().db().set("panel_at", &format!("{fx:.4},{fy:.4}")) {
+            eprintln!("没能记住面板的位置：{e}");
+        }
+        {
+            let mut s = self.lock();
+            s.zone = geometry::keep_open_zone(&m, &at, s.shape);
+            s.near = geometry::leave_zone(&m, &at, s.shape);
+        }
+        self.trim_panel();
+        self.notify();
+        // 背后换了一块桌面，明暗要重新看
+        let dock = self.clone();
+        thread::spawn(move || dock.refresh_backdrop());
+        Some(Blocks::new(&geometry::layout(&m, &at), &m, &at))
     }
 
     /// 从面板里打开了别的程序：让开，除非用户把面板固定住了。
@@ -505,7 +574,7 @@ impl Dock {
     }
 
     fn trim_pill(&self) {
-        let rest = self.place().filter(|_| !self.floating.load(SeqCst)).map(|(m, edge, _)| geometry::pill_rest(&m, edge));
+        let rest = self.place().filter(|_| !self.floating.load(SeqCst)).map(|(m, at)| geometry::pill_rest(&m, at.edge));
         win32::keep_only(self.pill_hwnd, rest);
     }
 
@@ -563,23 +632,23 @@ impl Dock {
 
     /// 停靠位置改变后重新摆放。
     pub fn relayout(self: &Arc<Self>) {
-        let Some((m, edge, pos)) = self.place() else { return };
+        let Some((m, at)) = self.place() else { return };
         let open = {
             let mut s = self.lock();
             s.pill = None;
-            s.zone = geometry::keep_open_zone(&m, edge, pos, s.shape);
-            s.near = geometry::leave_zone(&m, edge, pos, s.shape);
+            s.zone = geometry::keep_open_zone(&m, &at, s.shape);
+            s.near = geometry::leave_zone(&m, &at, s.shape);
             s.auto.resized();
             s.open.then_some(s.shape)
         };
         if let Some(shape) = open {
-            let l = geometry::layout(&m, edge, pos);
+            let l = geometry::layout(&m, &at);
             self.zoom_to(&m);
             win32::keep_only(self.panel_hwnd, None);
             win32::place_exactly(self.panel_hwnd, l.window);
             win32::keep_only(self.panel_hwnd, Some(l.shape_area(shape, m.scale)));
             self.lock().laid = Some((l.window, m.scale));
-            let _ = self.panel.emit_to("panel", "panel-blocks", Blocks::new(&l, &m, edge, pos));
+            let _ = self.panel.emit_to("panel", "panel-blocks", Blocks::new(&l, &m, &at));
             self.refresh_backdrop();
         } else {
             self.show_pill();
@@ -588,19 +657,19 @@ impl Dock {
 
     /// 面板开着时重新取背景：截图的一瞬间让截图看不到面板，屏幕上照常显示。
     pub fn refresh_backdrop(self: &Arc<Self>) {
-        let Some((m, edge, pos)) = self.place().filter(|_| self.is_open()) else { return };
+        let Some((m, at)) = self.place().filter(|_| self.is_open()) else { return };
         if !win32::hide_from_capture(self.panel_hwnd, true) {
             return;
         }
         win32::next_frame();
-        let backdrop = self.backdrop(&geometry::layout(&m, edge, pos));
+        let backdrop = self.backdrop(&geometry::layout(&m, &at));
         win32::hide_from_capture(self.panel_hwnd, false);
         let _ = self.panel.emit_to("panel", "panel-backdrop", backdrop);
     }
 
     fn show_pill(&self) {
-        let Some((m, edge, pos)) = self.place() else { return };
-        let rect = geometry::pill_rect(&m, edge, pos);
+        let Some((m, at)) = self.place() else { return };
+        let rect = geometry::pill_rect(&m, at.edge, at.pos);
         let mut s = self.lock();
         if s.open || s.fullscreen != Fullscreen::No {
             return;
@@ -659,7 +728,7 @@ impl Dock {
             // 鼠标没动，却有新的输入，就是在打字。网页里的输入框看不到，只能这样认
             let before = std::mem::replace(&mut s.input, input);
             let typing = crate::ai::shown() && front == self.panel_hwnd && before.0 == input.0 && before.1 != input.1;
-            let busy = dialog || s.welcome;
+            let busy = dialog || s.welcome || self.dragging.load(SeqCst);
             let close = s.auto.tick(Input {
                 now_ms: self.started.elapsed().as_millis() as u64,
                 cursor_inside: over_ours || cursor.is_some_and(|(x, y)| zone.contains(x, y)),
@@ -697,15 +766,15 @@ impl Dock {
                 return false;
             }
         }
-        let Some((m, edge, pos)) = self.place() else { return false };
-        let now = Some((geometry::layout(&m, edge, pos).window, m.scale));
+        let Some((m, at)) = self.place() else { return false };
+        let now = Some((geometry::layout(&m, &at).window, m.scale));
         let laid = self.lock().laid;
         laid.is_some() && laid != now
     }
 
     fn watch_closed(self: &Arc<Self>) {
         let fullscreen = win32::fullscreen();
-        let rect = self.place().map(|(m, edge, pos)| geometry::pill_rect(&m, edge, pos));
+        let rect = self.place().map(|(m, at)| geometry::pill_rect(&m, at.edge, at.pos));
         let (changed, moved, suspend) = {
             let mut s = self.lock();
             let changed = s.fullscreen != fullscreen;
@@ -771,11 +840,11 @@ impl Dock {
         let exam = self.lock().bubble.as_ref().map(|(e, _)| e.clone());
         let busy = self.is_open() || self.pressed.load(SeqCst) || win32::fullscreen() != Fullscreen::No;
         let spot = self.place().filter(|_| !busy && win32::is_desktop(win32::foreground()));
-        let (Some(exam), Some((m, edge, pos))) = (exam, spot) else {
+        let (Some(exam), Some((m, at))) = (exam, spot) else {
             self.close_bubble();
             return None;
         };
-        let area = geometry::bubble_window(&m, edge, pos);
+        let area = geometry::bubble_window(&m, at.edge, at.pos);
         let backdrop = self.glass(area);
         let _ = window.set_zoom(m.zoom);
         win32::place_exactly(hwnd, area);
@@ -784,7 +853,7 @@ impl Dock {
         if let Some(id) = exam.id {
             let _ = self.app.state::<Store>().db().mark_reminded(id, &now.date().to_string());
         }
-        Some(Bubble { exam, edge, backdrop })
+        Some(Bubble { exam, edge: at.edge, backdrop })
     }
 
     pub fn close_bubble(&self) {
@@ -797,6 +866,11 @@ impl Dock {
     pub fn notify(&self) {
         let _ = self.pill.emit("state-changed", ());
     }
+}
+
+/// 展开和收起的路上用到的那一块：面板现在的样子，加上挂件的气泡。
+fn with_ball(l: &Layout, m: &Monitor, at: &Spot, shape: Shape) -> Rect {
+    geometry::join(l.shape_area(shape, m.scale), l.inside(geometry::pill_rect(m, at.edge, at.pos)))
 }
 
 /// 截图转成能直接放进 CSS 的 BMP。

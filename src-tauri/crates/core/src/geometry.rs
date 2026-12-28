@@ -196,25 +196,57 @@ pub enum Shape {
     Below,
 }
 
-/// 面板展开后的位置，垂直方向尽量和挂件对齐，并保证整块都在工作区内。
-fn panel_rect(m: &Monitor, edge: Edge, pos: f64, wide: bool) -> Rect {
+/// 挂件和面板停在哪里
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    /// 挂件靠哪条边，上下在什么位置
+    pub edge: Edge,
+    pub pos: f64,
+    /// 用户自己拖过面板的话，它在工作区里的左右和上下位置，都是 0 到 1；没拖过就挨着挂件
+    pub panel: Option<(f64, f64)>,
+}
+
+impl Spot {
+    /// 设置里存的 `0.25,0.6`，空着或看不懂就是没拖过
+    pub fn parse_panel(s: &str) -> Option<(f64, f64)> {
+        let (x, y) = s.split_once(',')?;
+        let part = |v: &str| v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+        Some((part(x)?, part(y)?))
+    }
+}
+
+/// 面板平时有多大，和它的左上角能放在哪一块地方里
+fn panel_room(m: &Monitor) -> (i32, i32, Rect) {
     let gap = px(PANEL_GAP, m.scale);
-    let (w, h) = if wide { (between(WIDE_SMALL_W, WIDE_W, m), WIDE_MAX_H) } else { (PANEL_W, PANEL_MAX_H) };
-    let w = px(w, m.scale).min(m.work.w - 2 * gap);
-    let h = px(h, m.scale).min(m.work.h - 2 * gap);
-    let x = match edge {
-        Edge::Left => m.work.x + gap,
-        Edge::Right => m.work.right() - gap - w,
+    let w = px(PANEL_W, m.scale).min(m.work.w - 2 * gap);
+    let h = px(PANEL_MAX_H, m.scale).min(m.work.h - 2 * gap);
+    (w, h, Rect { x: m.work.x + gap, y: m.work.y + gap, w: (m.work.w - 2 * gap - w).max(0), h: (m.work.h - 2 * gap - h).max(0) })
+}
+
+/// 面板左上角拖到了屏幕上的这个点，换算成 `Spot::panel`。
+pub fn panel_at(m: &Monitor, x: i32, y: i32) -> (f64, f64) {
+    let (_, _, room) = panel_room(m);
+    let part = |v: i32, from: i32, long: i32| if long > 0 { (f64::from(v - from) / f64::from(long)).clamp(0.0, 1.0) } else { 0.0 };
+    (part(x, room.x, room.w), part(y, room.y, room.h))
+}
+
+/// 面板平时的位置，保证整块都在工作区内。没拖过时靠边，上下尽量和挂件对齐。
+fn panel_rect(m: &Monitor, spot: &Spot) -> Rect {
+    let (w, h, room) = panel_room(m);
+    if let Some((x, y)) = spot.panel {
+        return Rect { x: room.x + (f64::from(room.w) * x).round() as i32, y: room.y + (f64::from(room.h) * y).round() as i32, w, h };
+    }
+    let x = match spot.edge {
+        Edge::Left => room.x,
+        Edge::Right => room.right(),
     };
-    let centre = ball(m, edge, pos, false).1;
-    let top = m.work.y + gap;
-    let y = (centre - h / 2).clamp(top, (m.work.bottom() - gap - h).max(top));
-    Rect { x, y, w, h }
+    let centre = ball(m, spot.edge, spot.pos, false).1;
+    Rect { x, y: (centre - h / 2).clamp(room.y, room.bottom()), w, h }
 }
 
 /// 面板的窗口和里面每一块的位置，都是屏幕坐标。
 ///
-/// 窗口从一开始就按最大的样子留好，AI 弹出和收回只在网页里画，窗口不用跟着变大变小，画面才不会跳。
+/// 窗口一直铺满工作区，AI 弹出和收回、拖动面板都只在网页里画，窗口不用跟着动，画面才不会跳。
 /// 用不到的地方由 `shape_area` 从窗口上去掉，鼠标能点到后面。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
@@ -223,34 +255,45 @@ pub struct Layout {
     pub wide: Rect,
     /// 旁边那块 AI；屏幕太窄放不下时没有
     pub beside: Option<Rect>,
+    /// 面板靠着哪一侧，AI 从另一侧弹出来
+    pub side: Edge,
 }
 
-pub fn layout(m: &Monitor, edge: Edge, pos: f64) -> Layout {
-    let (narrow, wide) = (panel_rect(m, edge, pos, false), panel_rect(m, edge, pos, true));
+pub fn layout(m: &Monitor, spot: &Spot) -> Layout {
+    let narrow = panel_rect(m, spot);
     let (gap, slit) = (px(PANEL_GAP, m.scale), px(BESIDE_GAP, m.scale));
-    let room = match edge {
-        Edge::Left => m.work.right() - gap - narrow.right() - slit,
-        Edge::Right => narrow.x - slit - m.work.x - gap,
+    let work = m.work;
+    // 自己拖过的，哪边空就往哪边弹
+    let side = match spot.panel {
+        None => spot.edge,
+        Some(_) if narrow.x + narrow.w / 2 < work.x + work.w / 2 => Edge::Left,
+        Some(_) => Edge::Right,
+    };
+    // 变宽时靠边的那一侧不动
+    let w = px(between(WIDE_SMALL_W, WIDE_W, m), m.scale).min(work.w - 2 * gap);
+    let h = px(WIDE_MAX_H, m.scale).min(work.h - 2 * gap);
+    let x = match side {
+        Edge::Left => narrow.x.min(work.right() - gap - w),
+        Edge::Right => (narrow.right() - w).max(work.x + gap),
+    };
+    let centre = if spot.panel.is_some() { narrow.y + narrow.h / 2 } else { ball(m, spot.edge, spot.pos, false).1 };
+    let top = work.y + gap;
+    let wide = Rect { x, y: (centre - h / 2).clamp(top, (work.bottom() - gap - h).max(top)), w, h };
+    let room = match side {
+        Edge::Left => work.right() - gap - narrow.right() - slit,
+        Edge::Right => narrow.x - slit - work.x - gap,
     };
     let w = px(between(BESIDE_SMALL_W, BESIDE_W, m), m.scale).min(room);
     let beside = (w >= px(BESIDE_MIN_W, m.scale)).then(|| {
-        let x = match edge {
+        let x = match side {
             Edge::Left => narrow.right() + slit,
             Edge::Right => narrow.x - slit - w,
         };
         Rect { x, w, ..narrow }
     });
-    let pad = px(PANEL_MARGIN, m.scale);
-    let mut all = grow(beside.map_or(wide, |b| join(b, wide)), pad);
-    if beside.is_some() {
-        let more = px(SWELL, m.scale);
-        let (left, right) = match edge {
-            Edge::Left => (all.x, (all.right() + more).min(m.work.right())),
-            Edge::Right => ((all.x - more).max(m.work.x), all.right()),
-        };
-        all = Rect { x: left, w: right - left, ..all };
-    }
-    Layout { window: all, narrow, wide, beside }
+    // 差一点点铺满：任务栏自动隐藏时工作区就是整个屏幕，正好盖满会被 Windows 当成全屏程序
+    let window = Rect { y: work.y + 2, h: work.h - 2, ..work };
+    Layout { window, narrow, wide, beside, side }
 }
 
 /// 把两块都包进去的最小的一块。
@@ -274,15 +317,17 @@ impl Layout {
 
     /// 这种样子停稳以后用到的那一块，包括阴影，坐标从窗口左上角算起。
     pub fn shape_area(&self, shape: Shape, scale: f64) -> Rect {
-        self.inside(grow(self.body(shape), px(PANEL_MARGIN, scale)))
+        let r = self.inside(grow(self.body(shape), px(PANEL_MARGIN, scale)));
+        let (x, y) = (r.x.max(0), r.y.max(0));
+        Rect { x, y, w: r.right().min(self.window.w) - x, h: r.bottom().min(self.window.h) - y }
     }
 
     /// 从一种样子变到另一种的路上用到的那一块：两头都包进去，远离屏幕边的那一侧再多留一些给气泡超出去。
-    pub fn moving_area(&self, from: Shape, to: Shape, edge: Edge, scale: f64) -> Rect {
+    pub fn moving_area(&self, from: Shape, to: Shape, scale: f64) -> Rect {
         let r = join(self.shape_area(from, scale), self.shape_area(to, scale));
         let more = px(SWELL, scale);
-        match edge {
-            Edge::Left => Rect { w: (r.w + more).min(self.window.w), ..r },
+        match self.side {
+            Edge::Left => Rect { w: (r.w + more).min(self.window.w - r.x), ..r },
             Edge::Right => {
                 let x = (r.x - more).max(0);
                 Rect { x, w: r.right() - x, ..r }
@@ -326,29 +371,42 @@ pub fn pill_rest(m: &Monitor, edge: Edge) -> Rect {
     Rect { x: if edge == Edge::Left { 0 } else { w - keep }, y: 0, w: keep, h }
 }
 
-/// 鼠标在这个范围内就算还在面板上：面板和旁边的 AI 四周留一点余量，并一直延伸到屏幕边缘。
-pub fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
-    around(m, edge, pos, shape, 10.0)
+/// 鼠标在这个范围内就算还在面板上：面板和旁边的 AI 四周留一点余量，挨着挂件时一直延伸到屏幕边缘。
+pub fn keep_open_zone(m: &Monitor, spot: &Spot, shape: Shape) -> Rect {
+    around(m, spot, shape, 10.0)
 }
 
 /// 鼠标离开这个范围就收起。比面板大一圈，手抖出去一点不会收。
-pub fn leave_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
-    around(m, edge, pos, shape, LEAVE_RANGE)
+pub fn leave_zone(m: &Monitor, spot: &Spot, shape: Shape) -> Rect {
+    around(m, spot, shape, LEAVE_RANGE)
 }
 
-fn around(m: &Monitor, edge: Edge, pos: f64, shape: Shape, pad: f64) -> Rect {
-    let r = layout(m, edge, pos).body(shape);
-    let pad = px(pad, m.scale);
-    let (left, right) = match edge {
-        Edge::Left => (m.full.x, r.right() + pad),
-        Edge::Right => (r.x - pad, m.full.right()),
-    };
-    Rect { x: left, y: r.y - pad, w: right - left, h: r.h + 2 * pad }
+fn around(m: &Monitor, spot: &Spot, shape: Shape, pad: f64) -> Rect {
+    let r = grow(layout(m, spot).body(shape), px(pad, m.scale));
+    match (spot.panel, spot.edge) {
+        (Some(_), _) => r,
+        (None, Edge::Left) => Rect { x: m.full.x, w: r.right() - m.full.x, ..r },
+        (None, Edge::Right) => Rect { w: m.full.right() - r.x, ..r },
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 没拖过面板时，它挨着挂件
+    fn by(edge: Edge, pos: f64) -> Spot {
+        Spot { edge, pos, panel: None }
+    }
+    fn layout(m: &Monitor, edge: Edge, pos: f64) -> Layout {
+        super::layout(m, &by(edge, pos))
+    }
+    fn keep_open_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
+        super::keep_open_zone(m, &by(edge, pos), shape)
+    }
+    fn leave_zone(m: &Monitor, edge: Edge, pos: f64, shape: Shape) -> Rect {
+        super::leave_zone(m, &by(edge, pos), shape)
+    }
 
     fn mon(x: i32, y: i32, w: i32, h: i32, scale: f64, primary: bool) -> Monitor {
         Monitor::new(Rect { x, y, w, h }, Rect { x, y, w, h: h - px(48.0, scale) }, scale, primary, [0; 32])
@@ -375,18 +433,18 @@ mod tests {
                     let l = layout(&m, edge, pos);
                     let why = format!("{w}x{h}@{s} {edge:?} {pos}");
                     assert!(inside(m.work, l.window), "{why}");
-                    assert!(inside(l.window, grow(l.narrow, px(20.0, s))) && inside(l.window, grow(l.wide, px(20.0, s))), "{why}");
+                    assert!(inside(m.work, grow(l.narrow, px(20.0, s))) && inside(m.work, grow(l.wide, px(20.0, s))), "{why}");
                     assert!(l.wide.w >= l.narrow.w && l.wide.h >= l.narrow.h, "{why}");
                     // 这些屏幕都放得下旁边的 AI，和面板一样高，中间隔一条缝
                     let b = l.beside.expect(&why);
-                    assert!(inside(l.window, grow(b, px(20.0, s))) && b.w >= px(380.0, s) && (b.y, b.h) == (l.narrow.y, l.narrow.h), "{why}");
+                    assert!(inside(m.work, grow(b, px(20.0, s))) && b.w >= px(380.0, s) && (b.y, b.h) == (l.narrow.y, l.narrow.h), "{why}");
                     let gap = if edge == Edge::Right { l.narrow.x - b.right() } else { b.x - l.narrow.right() };
                     assert_eq!(gap, px(14.0, s), "{why}");
                     for shape in [Shape::Off, Shape::Side, Shape::Below] {
                         let a = l.shape_area(shape, s);
                         assert!(inside(Rect { x: 0, y: 0, ..l.window }, a), "{why} {shape:?}");
                         for to in [Shape::Off, Shape::Side, Shape::Below] {
-                            let way = l.moving_area(shape, to, edge, s);
+                            let way = l.moving_area(shape, to, s);
                             assert!(inside(Rect { x: 0, y: 0, ..l.window }, way) && inside(way, a) && inside(way, l.shape_area(to, s)), "{why} {shape:?} {to:?}");
                         }
                     }
@@ -417,7 +475,6 @@ mod tests {
         let l = layout(&m, Edge::Right, 0.4);
         assert_eq!(l.beside, None);
         assert_eq!(l.shape_area(Shape::Side, m.scale), l.shape_area(Shape::Below, m.scale), "只能放在导航下面");
-        assert_eq!(l.window, grow(l.wide, px(20.0, m.scale)));
         // 窄一点的 AI 也行
         assert_eq!(layout(&mon(0, 0, 700, 1280, 1.0, true), Edge::Right, 0.4).beside.unwrap().w, 331);
     }
@@ -481,6 +538,45 @@ mod tests {
             assert_eq!(r.right(), pill_rect(&m, Edge::Right, pos).x + rest.x);
             assert!(inside(m.work, r) && r.y <= y && r.bottom() >= y);
             assert_eq!(bubble_window(&m, Edge::Left, pos).x, pill_rest(&m, Edge::Left).right());
+        }
+    }
+
+    #[test]
+    fn the_panel_goes_where_it_was_dropped() {
+        for m in [mon(0, 0, 1920, 1080, 1.0, true), mon(-1920, 200, 1920, 1200, 1.5, false), mon(0, 0, 3840, 2160, 2.0, true)] {
+            let s = m.scale;
+            let whole = Rect { x: 0, y: 0, w: m.work.w, h: m.work.h - 2 };
+            for x in 0..=10 {
+                for y in 0..=4 {
+                    let spot = Spot { panel: Some((f64::from(x) / 10.0, f64::from(y) / 4.0)), ..by(Edge::Right, 0.4) };
+                    let l = super::layout(&m, &spot);
+                    let why = format!("{:?} {spot:?}", m.full);
+                    for r in [l.narrow, l.wide].into_iter().chain(l.beside) {
+                        assert!(inside(l.window, r), "{why}");
+                    }
+                    assert_eq!((l.narrow.w, l.narrow.h), (layout(&m, Edge::Right, 0.4).narrow.w, layout(&m, Edge::Right, 0.4).narrow.h), "{why}");
+                    // 放回同一个地方，位置不变
+                    let again = super::layout(&m, &Spot { panel: Some(panel_at(&m, l.narrow.x, l.narrow.y)), ..spot });
+                    assert_eq!(again, l, "{why}");
+                    // 在左半边就往右弹，在右半边往左弹，而且都放得下
+                    let b = l.beside.expect(&why);
+                    assert_eq!(l.side, if l.narrow.x + l.narrow.w / 2 < m.work.x + m.work.w / 2 { Edge::Left } else { Edge::Right });
+                    assert!(if l.side == Edge::Left { b.x > l.narrow.right() } else { b.right() < l.narrow.x }, "{why}");
+                    for (from, to) in [(Shape::Off, Shape::Side), (Shape::Side, Shape::Below), (Shape::Off, Shape::Below)] {
+                        let way = l.moving_area(from, to, s);
+                        assert!(inside(way, l.shape_area(from, s)) && inside(way, l.shape_area(to, s)) && way.right() <= whole.w, "{why}");
+                    }
+                    let near = super::leave_zone(&m, &spot, Shape::Off);
+                    assert!(near.contains(l.narrow.x - px(50.0, s), l.narrow.y) && !near.contains(l.narrow.x - px(70.0, s), l.narrow.y), "{why}");
+                }
+            }
+            // 拖出屏幕的收回来
+            assert_eq!(panel_at(&m, m.work.x - 500, m.work.bottom() + 500), (0.0, 1.0));
+        }
+        assert_eq!(Spot::parse_panel("0.25,0.6"), Some((0.25, 0.6)));
+        assert_eq!(Spot::parse_panel("7,-1"), Some((1.0, 0.0)));
+        for bad in ["", "0.5", "a,b", "NaN,0"] {
+            assert_eq!(Spot::parse_panel(bad), None, "{bad}");
         }
     }
 

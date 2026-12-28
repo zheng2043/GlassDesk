@@ -146,15 +146,18 @@ export function mock(): Backend {
   document.documentElement.classList.add('preview')
   /** 和后台的 layout 一致；`&real` 时面板的高度也和真的一样，平时铺满，好看清整页 */
   const blocks = (): Blocks => {
-    const [vw, vh, left] = [innerWidth, innerHeight, state.settings.edge === 'left']
+    const [vw, vh, docked] = [innerWidth, innerHeight, state.settings.edge === 'left']
     const tall = (max: number) => (q.has('real') ? Math.min(max, vh - 40) : vh - 40)
-    const fit = (w: number, h: number): Block => ({ x: left ? 20 : vw - 20 - w, y: (vh - h) / 2, w, h })
-    const narrow = fit(Math.min(408, vw - 40), tall(720))
     // `&small` 和 14 寸笔记本上一样窄
     const small = q.has('small')
-    const room = Math.min(small ? 440 : 600, vw - 40 - narrow.w - 14)
-    const beside = room < 380 ? null : { ...narrow, x: left ? narrow.x + narrow.w + 14 : narrow.x - 14 - room, w: room }
-    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide: fit(Math.min(small ? 540 : 580, vw - 40), tall(940)), beside, ball: left ? { x: 38, rest: 9.7, y: 330 } : { x: vw - 38, rest: vw - 9.7, y: 330 } }
+    const free = state.settings.panel_at ? state.settings.panel_at.split(',').map(Number) : null
+    const [nw, nh, ww, wh] = [Math.min(408, vw - 40), tall(720), Math.min(small ? 540 : 580, vw - 40), tall(940)]
+    const narrow = { x: free ? 20 + free[0] * (vw - 40 - nw) : docked ? 20 : vw - 20 - nw, y: free ? 20 + free[1] * (vh - 40 - nh) : (vh - nh) / 2, w: nw, h: nh }
+    const left = free ? narrow.x + nw / 2 < vw / 2 : docked
+    const wide = { x: left ? Math.min(narrow.x, vw - 20 - ww) : Math.max(20, narrow.x + nw - ww), y: Math.min(Math.max(20, narrow.y + (nh - wh) / 2), vh - 20 - wh), w: ww, h: wh }
+    const room = Math.min(small ? 440 : 600, left ? vw - 20 - narrow.x - nw - 14 : narrow.x - 14 - 20)
+    const beside = room < 380 ? null : { ...narrow, x: left ? narrow.x + nw + 14 : narrow.x - 14 - room, w: room }
+    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide, beside, left, ball: docked ? { x: 38, rest: 9.7, y: 330 } : { x: vw - 38, rest: vw - 9.7, y: 330 } }
   }
   const backdrop = (): Backdrop | null => {
     if (q.get('glass') === 'solid' || state.settings.glass === 'solid') return null
@@ -190,7 +193,7 @@ export function mock(): Backend {
     set: async (k, v) => {
       log('set', k, v)
       state.settings[k] = v
-      if (k === 'edge') placed.forEach((f) => f(blocks()))
+      if (k === 'edge' || k === 'panel_at') placed.forEach((f) => f(blocks()))
       change()
     },
     semDates: async (p) => datesOf(p),
@@ -525,6 +528,15 @@ export function mock(): Backend {
     onBlocks: (f) => (placed.add(f), () => placed.delete(f)),
     onClosed: (f) => (closed.add(f), () => closed.delete(f)),
     drawn: async () => void log('drawn'),
+    dragPanel: async () => void log('dragPanel'),
+    dropPanel: async (x, y) => {
+      log('dropPanel', x, y)
+      const { window: w, narrow: n } = blocks()
+      const part = (v: number, long: number) => (long > 0 ? Math.min(1, Math.max(0, (v - 20) / long)) : 0)
+      state.settings.panel_at = `${part(x, w.w - 40 - n.w)},${part(y, w.h - 40 - n.h)}`
+      change()
+      return blocks()
+    },
     float: (on) => log('float', on),
     onPillOut: (f) => (outs.add(f), () => outs.delete(f)),
     onPillDock: (f) => (docks.add(f), () => docks.delete(f)),
