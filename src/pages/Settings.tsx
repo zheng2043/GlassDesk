@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { AIS, chosen, inEdge } from '../ai'
 import { backend, type AppState, type Sem } from '../backend'
 import { Bell, Calendar, Chat, Folder, Gear } from '../icons'
@@ -25,13 +25,18 @@ export const startAt = (cat: Cat) => void (lastCat = cat)
 /** 左边是分类，右边只有这一类，也只在这一类里滚动。 */
 export function Settings({ state, onAi, onSem, onSchool, onSetup }: { state: AppState; onAi: () => void; onSem: () => void; onSchool: () => void; onSetup: () => void }) {
   const [cat, setCat] = useState(lastCat)
+  /** 定位块往上还是往下滑：先到的那一头快，另一头跟上 */
+  const [up, setUp] = useState(false)
+  const at = CATS.findIndex((c) => c.id === cat)
   const pick = (id: Cat) => {
     startAt(id)
+    setUp(CATS.findIndex((c) => c.id === id) < at)
     setCat(id)
   }
   return (
     <div className="cfg">
       <nav className="cfg-list" aria-label="设置分类">
+        <i className="cfg-spot" data-up={up || undefined} style={{ '--at': at / (CATS.length - 1), '--of': CATS.length } as CSSProperties} aria-hidden />
         {CATS.map(({ id, name, Icon }) => (
           <button key={id} aria-current={cat === id || undefined} onClick={() => pick(id)}>
             <Icon width={19} height={19} />
