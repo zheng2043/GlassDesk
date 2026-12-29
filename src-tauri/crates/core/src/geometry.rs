@@ -202,17 +202,8 @@ pub struct Spot {
     /// 挂件靠哪条边，上下在什么位置
     pub edge: Edge,
     pub pos: f64,
-    /// 用户自己拖过面板的话，它在工作区里的左右和上下位置，都是 0 到 1；没拖过就挨着挂件
+    /// 按着图钉拖过的面板，在工作区里的左右和上下位置，都是 0 到 1；平时没有，面板挨着挂件
     pub panel: Option<(f64, f64)>,
-}
-
-impl Spot {
-    /// 设置里存的 `0.25,0.6`，空着或看不懂就是没拖过
-    pub fn parse_panel(s: &str) -> Option<(f64, f64)> {
-        let (x, y) = s.split_once(',')?;
-        let part = |v: &str| v.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
-        Some((part(x)?, part(y)?))
-    }
 }
 
 /// 面板平时有多大，和它的左上角能放在哪一块地方里
@@ -228,6 +219,17 @@ pub fn panel_at(m: &Monitor, x: i32, y: i32) -> (f64, f64) {
     let (_, _, room) = panel_room(m);
     let part = |v: i32, from: i32, long: i32| if long > 0 { (f64::from(v - from) / f64::from(long)).clamp(0.0, 1.0) } else { 0.0 };
     (part(x, room.x, room.w), part(y, room.y, room.h))
+}
+
+/// 没按图钉时松手：面板左上角在屏幕上的这个点，朝最近的一侧靠过去。
+/// 高度不变，挂件换到那一侧，正对着面板的中间。
+pub fn dock_panel(m: &Monitor, x: i32, y: i32) -> (Edge, f64) {
+    let (w, h, room) = panel_room(m);
+    let edge = if x + w / 2 < m.work.x + m.work.w / 2 { Edge::Left } else { Edge::Right };
+    let ball = y.clamp(room.y, room.bottom()) + h / 2;
+    let long = (m.work.h - px(PILL_H, m.scale) - 2 * px(PILL_GAP, m.scale)).max(1);
+    let top = ball - px(BALL_Y, m.scale) - m.work.y - px(PILL_GAP, m.scale);
+    (edge, (f64::from(top) / f64::from(long)).clamp(0.0, 1.0))
 }
 
 /// 面板平时的位置，保证整块都在工作区内。没拖过时靠边，上下尽量和挂件对齐。
@@ -573,10 +575,27 @@ mod tests {
             // 拖出屏幕的收回来
             assert_eq!(panel_at(&m, m.work.x - 500, m.work.bottom() + 500), (0.0, 1.0));
         }
-        assert_eq!(Spot::parse_panel("0.25,0.6"), Some((0.25, 0.6)));
-        assert_eq!(Spot::parse_panel("7,-1"), Some((1.0, 0.0)));
-        for bad in ["", "0.5", "a,b", "NaN,0"] {
-            assert_eq!(Spot::parse_panel(bad), None, "{bad}");
+    }
+
+    #[test]
+    fn without_the_pin_it_goes_to_the_nearest_side_at_the_same_height() {
+        for m in [mon(0, 0, 1920, 1080, 1.0, true), mon(0, 0, 1920, 1200, 1.5, true), mon(-2560, 100, 2560, 1440, 1.25, false)] {
+            let (w, h, room) = panel_room(&m);
+            for step in 0..=20 {
+                let y = room.y + room.h * step / 20;
+                for (x, side) in [(room.x + 3, Edge::Left), (m.work.x + m.work.w / 2 - w / 2 - 5, Edge::Left), (m.work.x + m.work.w / 2 - w / 2 + 5, Edge::Right), (room.right(), Edge::Right)] {
+                    let (edge, pos) = dock_panel(&m, x, y);
+                    let l = layout(&m, edge, pos);
+                    assert_eq!((edge, l.side), (side, side));
+                    assert!((l.narrow.y - y).abs() <= 1, "{y} {:?}", l.narrow);
+                    assert_eq!(if side == Edge::Left { l.narrow.x } else { l.narrow.right() }, if side == Edge::Left { room.x } else { room.right() + w });
+                    // 挂件跟着换到这一侧，对着面板中间
+                    let (bx, by) = ball(&m, edge, pos, true);
+                    assert!((by - (y + h / 2)).abs() <= 1 && (bx < m.work.x + m.work.w / 2) == (side == Edge::Left));
+                }
+            }
+            // 拖过头也一样
+            assert_eq!(layout(&m, Edge::Left, dock_panel(&m, -9000, -9000).1).narrow.y, room.y);
         }
     }
 

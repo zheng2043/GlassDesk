@@ -113,7 +113,7 @@ pub fn set_setting(
     }
     store.db().set(&key, &value)?;
     match key.as_str() {
-        "edge" | "pill_pos" | "panel_at" => dock.relayout(),
+        "edge" | "pill_pos" => dock.relayout(),
         "glass" => dock.refresh_backdrop(),
         "notify_exam" | "notify_assignment" | "notify_memo" => notices.changed(),
         "theme" => crate::apply_theme(&app, Some(&value)),
@@ -307,6 +307,11 @@ pub fn panel_drag(dock: State<'_, Arc<Dock>>) {
 #[tauri::command(async)]
 pub fn panel_drop(dock: State<'_, Arc<Dock>>, x: f64, y: f64) -> Option<Blocks> {
     dock.drop_panel(x, y)
+}
+
+#[tauri::command(async)]
+pub fn panel_settled(dock: State<'_, Arc<Dock>>) {
+    dock.settle_panel();
 }
 
 #[tauri::command]

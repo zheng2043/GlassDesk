@@ -122,9 +122,8 @@ function System({ state }: { state: AppState }) {
         <div className="row">
           <span>
             界面位置
-            <span className="block text-[12px] dim">打开后按住界面顶部就能拖动</span>
+            <span className="block text-[12px] dim">按住顶部拖动，松手靠边；按了图钉就停在原地</span>
           </span>
-          {get('panel_at', '') && <button className="chip" onClick={() => void backend.set('panel_at', '')}>放回挂件旁边</button>}
         </div>
         <Choice label="背景" value={get('glass', 'auto')} options={{ auto: '玻璃', solid: '纯色' }} onChange={(v) => backend.set('glass', v)} />
         {get('glass', 'auto') === 'auto' && <Slider label="通透" setting="clarity" value={Number(get('clarity', '0.8'))} />}

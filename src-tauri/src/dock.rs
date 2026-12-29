@@ -31,6 +31,8 @@ const SHRINK: Duration = Duration::from_millis(340);
 const HAND_OVER: Duration = Duration::from_millis(500);
 /// 再过这么久面板一定长好了，窗口只留面板那一块
 const GROWN: Duration = Duration::from_millis(350);
+/// 松手这么久还没停稳，多半是网页没回话，后台自己收尾
+const DROPPED: Duration = Duration::from_millis(1500);
 /// 面板开着时，每隔这么多次检查才看一眼屏幕有没有变，大约一秒
 const SCREEN_EVERY: u32 = 12;
 /// 收起这么久以后才挂起网页内核，避免刚收起又展开时要等它恢复
@@ -90,6 +92,8 @@ pub struct Blocks {
     ball: Ball,
     /// 面板靠着左边，AI 往右弹
     left: bool,
+    /// 按着图钉拖过，没挨着挂件
+    free: bool,
 }
 
 impl Blocks {
@@ -99,7 +103,7 @@ impl Blocks {
         let part = |r: Rect| css(l.inside(r));
         let ((x, y), (rest, _)) = (geometry::ball(m, at.edge, at.pos, true), geometry::ball(m, at.edge, at.pos, false));
         let ball = part(Rect { x, y, w: rest - x, h: 0 });
-        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part), ball: Ball { x: ball.x, rest: ball.x + ball.w, y: ball.y }, left: l.side == Edge::Left }
+        Blocks { window: part(l.window), narrow: part(l.narrow), wide: part(l.wide), beside: l.beside.map(part), ball: Ball { x: ball.x, rest: ball.x + ball.w, y: ball.y }, left: l.side == Edge::Left, free: at.panel.is_some() }
     }
 }
 
@@ -151,6 +155,10 @@ struct Inner {
     welcome: bool,
     /// 开着时检查过多少次
     ticks: u32,
+    /// 按着图钉拖过的面板停在哪里
+    free: Option<(f64, f64)>,
+    /// 拖动面板时，最后一次看到还按着鼠标
+    held: Option<Instant>,
     /// 面板现在按哪块地方、哪个大小摆的
     laid: Option<(Rect, f64)>,
     /// 三个窗口里的网页现在缩放到多大
@@ -235,6 +243,8 @@ impl Dock {
                 input: (None, 0),
                 welcome: false,
                 ticks: 0,
+                free: None,
+                held: None,
                 laid: None,
                 zoom: 1.0,
             }),
@@ -263,8 +273,7 @@ impl Dock {
         let pos = self.setting("pill_pos").and_then(|v| v.parse().ok()).unwrap_or(0.4);
         let screen = self.setting("pill_monitor");
         geometry::chosen_monitor(&win32::monitors(), edge, screen.as_deref()).map(|m| {
-            let panel = self.setting("panel_at").as_deref().and_then(Spot::parse_panel);
-            (m, Spot { edge, pos, panel })
+            (m, Spot { edge, pos, panel: self.lock().free })
         })
     }
 
@@ -510,33 +519,62 @@ impl Dock {
         if !self.is_open() {
             return;
         }
+        self.lock().held = Some(Instant::now());
         self.dragging.store(true, SeqCst);
         crate::ai::hide(&self.app);
         win32::keep_only(self.panel_hwnd, None);
     }
 
-    /// 松手，面板左上角在窗口里的这个地方（CSS 像素）。记住它，返回每一块的新位置。
-    pub fn drop_panel(self: &Arc<Self>, x: f64, y: f64) -> Option<Blocks> {
-        self.dragging.store(false, SeqCst);
-        let (m, mut at) = self.place()?;
+    /// 松手，面板左上角在窗口里的这个地方（CSS 像素）。返回每一块的新位置，网页自己滑过去，停稳了再叫 `settle_panel`。
+    ///
+    /// 按着图钉就停在这里；没按就保持高度，靠到最近的一侧，挂件也换过去。
+    pub fn drop_panel(&self, x: f64, y: f64) -> Option<Blocks> {
+        let (m, at) = self.place()?;
         let window = geometry::layout(&m, &at).window;
         let px = |v: f64| (v * m.scale).round() as i32;
-        let (fx, fy) = geometry::panel_at(&m, window.x + px(x), window.y + px(y));
-        at.panel = Some((fx, fy));
-        if let Err(e) = self.app.state::<Store>().db().set("panel_at", &format!("{fx:.4},{fy:.4}")) {
-            eprintln!("没能记住面板的位置：{e}");
-        }
+        let (x, y) = (window.x + px(x), window.y + px(y));
+        let at = if self.pinned.load(SeqCst) {
+            Spot { panel: Some(geometry::panel_at(&m, x, y)), ..at }
+        } else {
+            let (edge, pos) = geometry::dock_panel(&m, x, y);
+            self.remember_dock(&m, edge, pos);
+            Spot { edge, pos, panel: None }
+        };
         {
             let mut s = self.lock();
+            s.free = at.panel;
+            s.held = Some(Instant::now());
             s.zone = geometry::keep_open_zone(&m, &at, s.shape);
             s.near = geometry::leave_zone(&m, &at, s.shape);
         }
-        self.trim_panel();
         self.notify();
+        Some(Blocks::new(&geometry::layout(&m, &at), &m, &at))
+    }
+
+    /// 拖完停稳了：窗口只留面板那一块。面板可能自己滑开了，鼠标不在上面也不收，等它回来过再说。
+    pub fn settle_panel(self: &Arc<Self>) {
+        if !self.dragging.load(SeqCst) || !self.is_open() {
+            return;
+        }
+        self.lock().auto = AutoHide::new();
+        self.trim_panel();
+        self.dragging.store(false, SeqCst);
+        win32::focus(self.panel_hwnd);
         // 背后换了一块桌面，明暗要重新看
         let dock = self.clone();
         thread::spawn(move || dock.refresh_backdrop());
-        Some(Blocks::new(&geometry::layout(&m, &at), &m, &at))
+    }
+
+    /// 记住挂件停在哪里。
+    fn remember_dock(&self, m: &Monitor, edge: Edge, pos: f64) {
+        let store = self.app.state::<Store>();
+        let db = store.db();
+        let side = if edge == Edge::Left { "left" } else { "right" };
+        for (key, value) in [("edge", side), ("pill_pos", &format!("{pos:.4}")), ("pill_monitor", &m.name())] {
+            if let Err(e) = db.set(key, value) {
+                eprintln!("没能记住挂件的位置：{e}");
+            }
+        }
     }
 
     /// 从面板里打开了别的程序：让开，除非用户把面板固定住了。
@@ -603,16 +641,7 @@ impl Dock {
     fn drop_pill(&self) {
         let Some(now) = win32::window_rect(self.pill_hwnd) else { return };
         let Some((m, edge, pos)) = geometry::dock_at(&win32::monitors(), now) else { return };
-        {
-            let store = self.app.state::<Store>();
-            let db = store.db();
-            let side = if edge == Edge::Left { "left" } else { "right" };
-            for (key, value) in [("edge", side), ("pill_pos", &format!("{pos:.4}")), ("pill_monitor", &m.name())] {
-                if let Err(e) = db.set(key, value) {
-                    eprintln!("没能记住挂件的位置：{e}");
-                }
-            }
-        }
+        self.remember_dock(&m, edge, pos);
         self.notify();
         let to = geometry::pill_rect(&m, edge, pos);
         const STEPS: i32 = 14;
@@ -715,6 +744,20 @@ impl Dock {
     }
 
     fn watch_open(self: &Arc<Self>) {
+        // 正拖着面板时什么都不判断，拖到哪里都不会收起
+        if self.dragging.load(SeqCst) {
+            let stuck = {
+                let mut s = self.lock();
+                if win32::mouse_down() {
+                    s.held = Some(Instant::now());
+                }
+                s.held.is_none_or(|t| t.elapsed() > DROPPED)
+            };
+            if stuck {
+                self.settle_panel();
+            }
+            return;
+        }
         // 在 AI 网页里选文件时弹的窗口属于面板，不算离开
         let top = win32::foreground();
         let front = win32::owner_of(top);
@@ -728,7 +771,7 @@ impl Dock {
             // 鼠标没动，却有新的输入，就是在打字。网页里的输入框看不到，只能这样认
             let before = std::mem::replace(&mut s.input, input);
             let typing = crate::ai::shown() && front == self.panel_hwnd && before.0 == input.0 && before.1 != input.1;
-            let busy = dialog || s.welcome || self.dragging.load(SeqCst);
+            let busy = dialog || s.welcome;
             let close = s.auto.tick(Input {
                 now_ms: self.started.elapsed().as_millis() as u64,
                 cursor_inside: over_ours || cursor.is_some_and(|(x, y)| zone.contains(x, y)),

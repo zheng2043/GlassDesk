@@ -210,6 +210,8 @@ export interface Blocks {
   ball: { x: number; rest: number; y: number }
   /** 面板靠着左边，AI 往右弹 */
   left: boolean
+  /** 按着图钉拖过，没挨着挂件 */
+  free: boolean
 }
 export interface Opened {
   section: string | null
@@ -423,7 +425,7 @@ export interface Backend {
   bubbleDone(open: boolean): void
   closePanel(): void
   hold(on: boolean): void
-  pin(on: boolean): void
+  pin(on: boolean): Promise<void>
   onChange(f: () => void): () => void
   onOpened(f: (e: Opened) => void): () => void
   onSection(f: (section: string | null) => void): () => void
@@ -435,8 +437,10 @@ export interface Backend {
   drawn(): Promise<void>
   /** 开始拖动面板，窗口整个留出来 */
   dragPanel(): Promise<void>
-  /** 松手时面板左上角在窗口里的位置。记住它，返回每一块的新位置 */
+  /** 松手时面板左上角在窗口里的位置。返回每一块的新位置：按着图钉就在原地，没按就靠到最近的一侧 */
   dropPanel(x: number, y: number): Promise<Blocks | null>
+  /** 滑到新位置停稳了 */
+  settlePanel(): void
   /** 气泡要飘出来，或者已经靠回去了 */
   float(on: boolean): void
   /** 面板正缩成飘在外面的气泡 */
@@ -567,7 +571,7 @@ const tauri = (): Backend => ({
   bubbleDone: (open) => void invoke('bubble_done', { open }),
   closePanel: () => void invoke('panel_close'),
   hold: (on) => void invoke('panel_hold', { on }),
-  pin: (on) => void invoke('panel_pin', { on }),
+  pin: (on) => invoke('panel_pin', { on }),
   onChange: (f) => on('state-changed', f),
   onOpened: (f) => on('panel-opened', f),
   onSection: (f) => on('panel-section', f),
@@ -577,6 +581,7 @@ const tauri = (): Backend => ({
   drawn: () => invoke('panel_drawn'),
   dragPanel: () => invoke('panel_drag'),
   dropPanel: (x, y) => invoke('panel_drop', { x, y }),
+  settlePanel: () => void invoke('panel_settled'),
   float: (on) => void invoke('pill_float', { on }),
   onPillOut: (f) => on('pill-out', f),
   onPillDock: (f) => on('pill-dock', f),

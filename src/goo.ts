@@ -14,7 +14,7 @@ interface Box {
 }
 type Point = [number, number]
 /** 几块玻璃各在哪里 */
-type Places = Omit<Blocks, 'ball' | 'left'>
+type Places = Omit<Blocks, 'ball' | 'left' | 'free'>
 export interface Frame {
   panel: Block
   /** 连在一起画的几块，第一块是面板 */

@@ -1,6 +1,12 @@
 import { datesOf } from './dates'
 import type { Plan, Sem, SchoolYear, AiReport, Entry, ExamKind, Game, Item, Link, Practice, Role, Study, AppState, Backend, Backdrop, Block, Blocks, FileDrag, Opened } from '../backend'
 
+/** 和 db.rs 的 SETTING_KEYS 一样。写了这里没有的设置，真的应用里会存不进去 */
+const KEYS =
+  'sem_now sem_next school_root school_sems school_asked games_root workspace_root life_root home_root shelf_life shelf_work clarity hints edge pill_pos pill_monitor bubble glass theme onboarded notify_exam notify_assignment notify_memo notify_ready ai ai_edge folded shortcut.toggle shortcut.study shortcut.games shortcut.claude'.split(
+    ' ',
+  )
+
 export function mock(): Backend {
   const q = new URLSearchParams(location.search)
   /** 学期的各种时候：holiday、over、waiting（已添加下学期）、review、exam；fit 是从旧版本更新上来 */
@@ -145,19 +151,23 @@ export function mock(): Backend {
   const log = (...a: unknown[]) => ((window as unknown as { calls: unknown[] }).calls ??= []).push(a)
   document.documentElement.classList.add('preview')
   /** 和后台的 layout 一致；`&real` 时面板的高度也和真的一样，平时铺满，好看清整页 */
+  /** 按着图钉拖到的地方，图钉按着没有，挂件多高 */
+  let spot: number[] | null = null
+  let pinned = false
+  let ball: number | null = null
   const blocks = (): Blocks => {
     const [vw, vh, docked] = [innerWidth, innerHeight, state.settings.edge === 'left']
     const tall = (max: number) => (q.has('real') ? Math.min(max, vh - 40) : vh - 40)
     // `&small` 和 14 寸笔记本上一样窄
     const small = q.has('small')
-    const free = state.settings.panel_at ? state.settings.panel_at.split(',').map(Number) : null
+    const free = spot
     const [nw, nh, ww, wh] = [Math.min(408, vw - 40), tall(720), Math.min(small ? 540 : 580, vw - 40), tall(940)]
-    const narrow = { x: free ? 20 + free[0] * (vw - 40 - nw) : docked ? 20 : vw - 20 - nw, y: free ? 20 + free[1] * (vh - 40 - nh) : (vh - nh) / 2, w: nw, h: nh }
+    const narrow = { x: free ? 20 + free[0] * (vw - 40 - nw) : docked ? 20 : vw - 20 - nw, y: free ? 20 + free[1] * (vh - 40 - nh) : ball === null ? (vh - nh) / 2 : ball - nh / 2, w: nw, h: nh }
     const left = free ? narrow.x + nw / 2 < vw / 2 : docked
     const wide = { x: left ? Math.min(narrow.x, vw - 20 - ww) : Math.max(20, narrow.x + nw - ww), y: Math.min(Math.max(20, narrow.y + (nh - wh) / 2), vh - 20 - wh), w: ww, h: wh }
     const room = Math.min(small ? 440 : 600, left ? vw - 20 - narrow.x - nw - 14 : narrow.x - 14 - 20)
     const beside = room < 380 ? null : { ...narrow, x: left ? narrow.x + nw + 14 : narrow.x - 14 - room, w: room }
-    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide, beside, left, ball: docked ? { x: 38, rest: 9.7, y: 330 } : { x: vw - 38, rest: vw - 9.7, y: 330 } }
+    return { window: { x: 0, y: 0, w: vw, h: vh }, narrow, wide, beside, left, free: !!free, ball: docked ? { x: 38, rest: 9.7, y: ball ?? 330 } : { x: vw - 38, rest: vw - 9.7, y: ball ?? 330 } }
   }
   const backdrop = (): Backdrop | null => {
     if (q.get('glass') === 'solid' || state.settings.glass === 'solid') return null
@@ -192,8 +202,9 @@ export function mock(): Backend {
     state: async () => structuredClone(state),
     set: async (k, v) => {
       log('set', k, v)
+      if (!KEYS.includes(k)) throw `未知的设置项：${k}`
       state.settings[k] = v
-      if (k === 'edge' || k === 'panel_at') placed.forEach((f) => f(blocks()))
+      if (k === 'edge') placed.forEach((f) => f(blocks()))
       change()
     },
     semDates: async (p) => datesOf(p),
@@ -520,7 +531,10 @@ export function mock(): Backend {
     openPanel: (f) => log('open', f),
     closePanel: () => log('close'),
     hold: (on) => log('hold', on),
-    pin: (on) => log('pin', on),
+    pin: async (on) => {
+      log('pin', on)
+      pinned = on
+    },
     onChange: (f) => (listeners.add(f), () => listeners.delete(f)),
     onOpened: (f) => (opened.add(f), () => opened.delete(f)),
     onSection: (f) => (sections.add(f), () => sections.delete(f)),
@@ -533,10 +547,15 @@ export function mock(): Backend {
       log('dropPanel', x, y)
       const { window: w, narrow: n } = blocks()
       const part = (v: number, long: number) => (long > 0 ? Math.min(1, Math.max(0, (v - 20) / long)) : 0)
-      state.settings.panel_at = `${part(x, w.w - 40 - n.w)},${part(y, w.h - 40 - n.h)}`
+      spot = pinned ? [part(x, w.w - 40 - n.w), part(y, w.h - 40 - n.h)] : null
+      if (!pinned) {
+        state.settings.edge = x + n.w / 2 < w.w / 2 ? 'left' : 'right'
+        ball = Math.min(Math.max(y, 20), w.h - 20 - n.h) + n.h / 2
+      }
       change()
       return blocks()
     },
+    settlePanel: () => log('settlePanel'),
     float: (on) => log('float', on),
     onPillOut: (f) => (outs.add(f), () => outs.delete(f)),
     onPillDock: (f) => (docks.add(f), () => docks.delete(f)),

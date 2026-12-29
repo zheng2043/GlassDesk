@@ -67,7 +67,7 @@ export function Panel() {
   const docked = state?.settings.edge === 'left'
   const { at, moving, go, paint } = useShape(blocks, left, open, parts, `${!!state} ${state?.settings.onboarded} ${page}`)
   const rested = useEntrance(opening, blocks, docked, at, parts, paint, !!state)
-  const { dragging, handle } = useDrag(stage, blocks, at, rested && !moving, setBlocks)
+  const { dragging, dock, handle } = useDrag(stage, blocks, at, pinned, rested && !moving, setBlocks)
 
   /** 打开一页。AI 占着导航下面时，让它到旁边去；旁边放不下就收起来 */
   const visit = (to: Page) => {
@@ -153,8 +153,11 @@ export function Panel() {
     go('side')
   }
   const togglePin = () => {
-    backend.pin(!pinned)
     setPinned(!pinned)
+    // 松开图钉时，停在半路的面板靠到最近的一侧
+    void backend.pin(!pinned).then(() => {
+      if (pinned) void dock()
+    })
   }
 
   const clarity = Number(state.settings.clarity ?? 0.8)
@@ -176,7 +179,7 @@ export function Panel() {
             <div className="glass-veil" />
           </div>
           <Header phase={phase} now={now} handle={handle}>
-            <button className="round" aria-pressed={pinned} title={pinned ? '取消固定' : '固定面板，鼠标移开也不收起'} onClick={togglePin}>
+            <button className="round" aria-pressed={pinned} title={pinned ? '取消固定，靠回最近的一侧' : '固定面板，拖到哪里就停在哪里，鼠标移开也不收起'} onClick={togglePin}>
               <Pin />
             </button>
             {!welcome && (
